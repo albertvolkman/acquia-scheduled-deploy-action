@@ -1,14 +1,30 @@
 name: Acquia code deployment
 description: Switch or promote code using Acquia CLI.
 inputs:
-  operation: {description: 'switch or deploy', required: true}
-  target: {description: 'Target Acquia environment ID', required: true}
-  source: {description: 'Source environment ID for deploy', required: false}
-  ref: {description: 'Git reference for switch', required: false}
-  api-key: {description: 'Acquia API key for live runs', required: false}
-  api-secret: {description: 'Acquia API secret for live runs', required: false}
-  dry-run: {description: 'Validate without an API request', default: 'true'}
-  cli-path: {description: 'Optional preinstalled Acquia CLI executable', default: ''}
+  operation:
+    description: switch or deploy
+    required: true
+  target:
+    description: Target Acquia environment ID
+    required: true
+  source:
+    description: Source environment ID for deploy
+    required: false
+  ref:
+    description: Git reference for switch
+    required: false
+  api-key:
+    description: Acquia API key for live runs
+    required: false
+  api-secret:
+    description: Acquia API secret for live runs
+    required: false
+  dry-run:
+    description: Validate without an API request
+    default: 'true'
+  cli-path:
+    description: Optional preinstalled Acquia CLI executable
+    default: ''
 runs:
   using: composite
   steps:
