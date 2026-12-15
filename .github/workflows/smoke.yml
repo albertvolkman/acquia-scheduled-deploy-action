@@ -1,0 +1,15 @@
+{
+"name": "Smoke tests",
+"on": {"push": {"branches": ["build-action"]}},
+"permissions": {"contents": "read"},
+"jobs": {"smoke": {"runs-on": "ubuntu-24.04", "steps": [
+{"uses": "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683"},
+{"name": "Dry-run switch", "uses": "./", "with": {"operation": "switch", "target": "example.dev", "ref": "branches/develop"}},
+{"name": "Dry-run deploy", "uses": "./", "with": {"operation": "deploy", "target": "example.test", "source": "example.dev"}},
+{"id": "invalid", "name": "Reject invalid operation", "uses": "./", "continue-on-error": true, "with": {"operation": "invalid", "target": "example.dev"}},
+{"name": "Check rejection", "run": "test '${{ steps.invalid.outcome }}' = failure"},
+{"name": "Prepare mock CLI", "run": "printf '%s\\n' '#!/bin/bash' 'printf \"%s\\n\" \"$@\" >> \"$RUNNER_TEMP/calls\"' > \"$RUNNER_TEMP/mock-acli\"; chmod +x \"$RUNNER_TEMP/mock-acli\""},
+{"name": "Mock switch", "uses": "./", "with": {"operation": "switch", "target": "example.dev", "ref": "branches/develop", "dry-run": "false", "api-key": "fake-key", "api-secret": "fake-secret", "cli-path": "${{ runner.temp }}/mock-acli"}},
+{"name": "Mock deploy", "uses": "./", "with": {"operation": "deploy", "target": "example.test", "source": "example.dev", "dry-run": "false", "api-key": "fake-key", "api-secret": "fake-secret", "cli-path": "${{ runner.temp }}/mock-acli"}},
+{"name": "Verify mock calls", "run": "printf '%s\\n' auth:login --key=fake-key --secret=fake-secret --no-interaction api:environments:code-switch example.dev branches/develop --task-wait --no-interaction auth:login --key=fake-key --secret=fake-secret --no-interaction api:environments:code-deploy example.test example.dev --task-wait --no-interaction | diff -u - \"$RUNNER_TEMP/calls\""}
+]}}}
