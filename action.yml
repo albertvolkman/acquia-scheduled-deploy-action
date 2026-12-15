@@ -1,0 +1,26 @@
+name: Acquia code deployment
+description: Switch or promote code using Acquia CLI.
+inputs:
+  operation: {description: 'switch or deploy', required: true}
+  target: {description: 'Target Acquia environment ID', required: true}
+  source: {description: 'Source environment ID for deploy', required: false}
+  ref: {description: 'Git reference for switch', required: false}
+  api-key: {description: 'Acquia API key for live runs', required: false}
+  api-secret: {description: 'Acquia API secret for live runs', required: false}
+  dry-run: {description: 'Validate without an API request', default: 'true'}
+  cli-path: {description: 'Optional preinstalled Acquia CLI executable', default: ''}
+runs:
+  using: composite
+  steps:
+    - name: Run Acquia operation
+      shell: bash
+      env:
+        OPERATION: ${{ inputs.operation }}
+        TARGET: ${{ inputs.target }}
+        SOURCE: ${{ inputs.source }}
+        REF: ${{ inputs.ref }}
+        API_KEY: ${{ inputs.api-key }}
+        API_SECRET: ${{ inputs.api-secret }}
+        DRY_RUN: ${{ inputs.dry-run }}
+        CLI_PATH: ${{ inputs.cli-path }}
+      run: bash "$GITHUB_ACTION_PATH/deploy.sh"
