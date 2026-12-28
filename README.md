@@ -48,4 +48,4 @@ Each command waits for the Acquia task. A failed deployment leaves the successfu
 
 `dry-run` defaults to `true`. Live operations require `dry-run: 'false'`, `api-key` and `api-secret`. The runner needs Linux, Bash, curl, sha256sum and PHP. The action verifies the SHA-256 of the downloaded Acquia CLI PHAR. To supply a trusted preinstalled executable, set `cli-path`. Authentication uses a temporary home removed on exit.
 
-The smoke workflow uses a mock CLI for success and failure cases. A live Acquia pilot is still pending.
+Run `scripts/test` locally with Bash and a mock CLI. The smoke workflow runs the same offline checks and a composite dry run. A live Acquia pilot is still pending.
