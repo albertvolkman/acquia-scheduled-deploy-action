@@ -1,0 +1,35 @@
+name: Push to Acquia
+description: Publish a verified tree to the resolved Acquia branch or tag.
+inputs:
+  tree:
+    description: Unpacked artifact directory
+    required: true
+  kind:
+    description: Resolved branch or tag kind
+    required: true
+  target:
+    description: Resolved Acquia ref name
+    required: true
+  git-url:
+    description: Acquia SSH Git URL
+    required: true
+  known-hosts:
+    description: Verified Acquia SSH host keys
+    required: true
+  ssh-key:
+    description: Acquia deploy private key from an environment secret
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Push to Acquia
+      shell: bash
+      env:
+        TREE: ${{ inputs.tree }}
+        KIND: ${{ inputs.kind }}
+        TARGET: ${{ inputs.target }}
+        ACQUIA_GIT_URL: ${{ inputs.git-url }}
+        ACQUIA_KNOWN_HOSTS: ${{ inputs.known-hosts }}
+        ACQUIA_DEPLOY_SSH_KEY: ${{ inputs.ssh-key }}
+        GH_TOKEN: ${{ github.token }}
+      run: bash "$GITHUB_ACTION_PATH/push.sh" "$TREE" "$KIND" "$TARGET" "$GITHUB_REF_NAME" "$GITHUB_SHA"

@@ -110,5 +110,247 @@ check "the token cache was removed" "$?" 0
 PATH="$work:$PATH" BLOCK_CLEANUP=true FAIL_DEPLOY=true run promote
 check "cleanup failure preserves a failed deployment" "$?" 23
 
+real_git=$(command -v git)
+ok() { check "$1" 0 0; }
+no() { check "$1" 1 0; }
+mkdir "$work/bin"
+cat > "$work/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >> "$GH_LOG"
+[ -n "${GH_FAIL:-}" ] && exit 1
+if [ -n "${GH_HEAD_FILE:-}" ]; then cat "$GH_HEAD_FILE"; else echo "$GH_HEAD"; fi
+STUB
+chmod +x "$work/bin/"*
+export PATH="$work/bin:$PATH" GITHUB_REPOSITORY=o/r GITHUB_RUN_ID=1
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GH_LOG="$work/gh.log" PUSH_RETRY_DELAY=0
+
+# --- push
+remote="$work/remote.git"
+git init -q --bare "$remote"
+export ACQUIA_GIT_URL="$remote" ACQUIA_KNOWN_HOSTS=verified ACQUIA_DEPLOY_SSH_KEY=private
+export RELEASE_BRANCHES="develop main" TAG_REGEX='^[0-9]+\.[0-9]'
+tree="$work/tree"
+mkdir -p "$tree/vendor" "$tree/hooks"
+printf 'vendor/\n*.css\n' > "$tree/.gitignore"
+printf '* text eol=lf\n' > "$tree/.gitattributes"
+printf 'a\r\nb\r\n' > "$tree/vendor/crlf.txt"
+echo x > "$tree/built.css"
+printf '#!/bin/sh\n' > "$tree/hooks/run.sh"
+chmod +x "$tree/hooks/run.sh"
+ln -s built.css "$tree/link"
+echo 1 > "$tree/v"
+push() { "$here/../push/push.sh" "$tree" "$@" >"$work/out" 2>&1; }
+at() { git --git-dir="$remote" rev-parse -q --verify "$1" 2>/dev/null; }
+
+for input in ACQUIA_GIT_URL ACQUIA_KNOWN_HOSTS ACQUIA_DEPLOY_SSH_KEY; do
+  (unset "$input"; GH_HEAD=aaa push branch target develop aaa)
+  check "$input is required" "$?/$(grep -c "$input" "$work/out")" 1/1
+done
+
+GH_HEAD=aaa push branch pipelines-build-develop develop aaa
+check "first push creates the branch" "$?" 0
+first=$(at refs/heads/pipelines-build-develop)
+git --git-dir="$remote" cat-file -e "$first:built.css" && ok "gitignored output is committed" || no "gitignored output is committed"
+git --git-dir="$remote" cat-file -e "$first:vendor/crlf.txt" && ok "ignored vendor is committed" || no "ignored vendor is committed"
+check "in-tree .gitattributes normalizes, as Pipelines did" "$(git --git-dir="$remote" show "$first:vendor/crlf.txt" | LC_ALL=C tr -cd '\r' | wc -c | tr -d ' ')" 0
+check "exec bit survives" "$(git --git-dir="$remote" ls-tree "$first" hooks/run.sh | cut -c1-6)" 100755
+check "symlink survives" "$(git --git-dir="$remote" ls-tree "$first" link | cut -c1-6)" 120000
+
+GH_HEAD=aaa push branch pipelines-build-develop develop aaa
+check "re-run of the same tree succeeds" "$?" 0
+check "re-run of the same tree pushes nothing" "$(at refs/heads/pipelines-build-develop)" "$first"
+
+echo 2 > "$tree/v"
+GH_HEAD=newer push branch pipelines-build-develop develop aaa
+check "stale run exits clean" "$?" 0
+check "stale run pushes nothing" "$(at refs/heads/pipelines-build-develop)" "$first"
+
+GH_HEAD=bbb push branch pipelines-build-develop develop bbb
+second=$(at refs/heads/pipelines-build-develop)
+check "next build stacks on the last" "$(git --git-dir="$remote" rev-parse "$second^")" "$first"
+check "message names the source" "$(git --git-dir="$remote" log -1 --format=%s "$second")" "GitHub Actions run 1: build of bbb (develop)"
+
+before=$(at refs/heads/pipelines-build-develop)
+GH_FAIL=1 push branch pipelines-build-develop develop zzz
+check "GitHub API failure stops the push" "$?/$(at refs/heads/pipelines-build-develop)" "1/$before"
+
+check "key is removed on failure" "$(find "$RUNNER_TEMP" -name key -print)" ""
+
+# The stub misbehaves on the first push only: race, fail, advance or lost.
+stub_push() {
+  rm -f "$work/stubbed"
+  cat > "$work/bin/git" <<STUB
+#!/usr/bin/env bash
+case " \$* " in
+  *" push "*)
+    if [ ! -e "$work/stubbed" ]; then
+      touch "$work/stubbed"
+      case "$1" in
+        race)
+          tip=\$("$real_git" --git-dir="$remote" rev-parse "${2:-}")
+          c=\$("$real_git" -c user.name=t -c user.email=t@t --git-dir="$remote" commit-tree "${3:-}" -p "\$tip" -m racer)
+          "$real_git" --git-dir="$remote" update-ref "${2:-}" "\$c" ;;
+        fail) exit 1 ;;
+        advance) echo newer > "\$GH_HEAD_FILE"; exit 1 ;;
+        lost) "$real_git" "\$@"; exit 1 ;;
+      esac
+    fi ;;
+esac
+exec "$real_git" "\$@"
+STUB
+  chmod +x "$work/bin/git"
+}
+unstub() { rm -f "$work/bin/git"; }
+tree_of() { git --git-dir="$remote" rev-parse "$1^{tree}"; }
+contents() { git --git-dir="$remote" show "$1:v"; }
+
+# Another writer lands between our fetch and our push: their newer tree must survive.
+branch=refs/heads/pipelines-build-develop
+newer_tree=$(tree_of "$second")
+stub_push race "$branch" "$newer_tree"
+echo 3 > "$tree/v"
+GH_HEAD=ccc push branch pipelines-build-develop develop ccc
+check "losing a race fails the job" "$?" 1
+unstub
+check "losing a race keeps the newer tree" "$(contents "$branch")" 2
+check "the racer stays at the tip" "$(git --git-dir="$remote" log -1 --format=%s "$branch")" racer
+
+stub_push fail
+GH_HEAD=ddd push branch pipelines-build-develop develop ddd
+check "a transient push failure retries" "$?/$(contents "$branch")" 0/3
+unstub
+
+echo 4 > "$tree/v"
+before=$(at "$branch")
+echo eee > "$work/head"
+stub_push advance
+GH_HEAD_FILE="$work/head" push branch pipelines-build-develop develop eee
+check "source moving before a retry skips cleanly" "$?/$(at "$branch")" "0/$before"
+unstub
+
+stub_push lost
+GH_HEAD=fff push branch pipelines-build-develop develop fff
+check "a lost acknowledgement recovers" "$?/$(contents "$branch")" 0/4
+check "a lost acknowledgement adds one commit" "$(git --git-dir="$remote" rev-parse "$branch^")" "$before"
+unstub
+
+: > "$GH_LOG"
+GH_HEAD=ttt push tag pipelines-build-v1.0.0 v1.0.0 ttt
+check "tag push succeeds" "$?" 0
+check "tag source is resolved through the commits API" "$(grep -c 'commits/tags/v1.0.0' "$GH_LOG")" 1
+tag=$(at refs/tags/pipelines-build-v1.0.0)
+check "tag commit is parentless" "$(git --git-dir="$remote" rev-list --count "$tag")" 1
+check "tag is lightweight" "$(git --git-dir="$remote" cat-file -t refs/tags/pipelines-build-v1.0.0)" commit
+GH_HEAD=ttt push tag pipelines-build-v1.0.0 v1.0.0 ttt
+check "re-running an identical tag succeeds" "$?/$(at refs/tags/pipelines-build-v1.0.0)" "0/$tag"
+echo 5 > "$tree/v"
+GH_HEAD=ttt push tag pipelines-build-v1.0.0 v1.0.0 ttt
+check "different contents for an existing tag are refused" "$?/$(at refs/tags/pipelines-build-v1.0.0)" "1/$tag"
+
+GH_HEAD=moved push tag pipelines-build-v2.0.0 v2.0.0 old
+check "a moved source tag is refused" "$?/$(at refs/tags/pipelines-build-v2.0.0)" 1/
+GH_FAIL=1 push tag pipelines-build-v2.0.0 v2.0.0 old
+check "a deleted source tag is refused" "$?/$(at refs/tags/pipelines-build-v2.0.0)" 1/
+
+stub_push lost
+GH_HEAD=lll push tag pipelines-build-v3.0.0 v3.0.0 lll
+check "a lost tag acknowledgement fails the attempt" "$?" 1
+unstub
+GH_HEAD=lll push tag pipelines-build-v3.0.0 v3.0.0 lll
+check "re-running after a lost tag acknowledgement succeeds" "$?" 0
+
+: > "$GH_LOG"
+GH_HEAD=hhh push branch gha-build-feature#fix 'feature#fix' hhh
+check "a # in a ref reaches the API encoded" "$(grep -c 'commits/heads/feature%23fix' "$GH_LOG")" 1
+: > "$GH_LOG"
+GH_HEAD=iii push branch gha-build-feature/x feature/x iii
+check "a slash in a ref is encoded" "$(grep -c 'commits/heads/feature%2Fx' "$GH_LOG")" 1
+
+evil='x$(touch${IFS}pwned)'
+(cd "$work" && GH_HEAD=fff "$here/../push/push.sh" "$tree" branch "pipelines-build-$evil" "$evil" fff >/dev/null 2>&1)
+[ ! -e "$work/pwned" ] && ok "a branch name never executes" || no "a branch name never executes"
+
+(ACQUIA_GIT_URL="$work/missing.git" GH_HEAD=ggg push branch pipelines-build-x x ggg)
+check "unreachable remote fails" "$([ $? -ne 0 ] && echo failed)" failed
+
+# Git's background maintenance can still be writing to the scratch repo while the trap removes it.
+cat > "$work/bin/git" <<STUB
+#!/usr/bin/env bash
+echo "\$*" >> "$work/git.log"
+case " \$* " in
+  *" push "*)
+    "$real_git" "\$@" || exit \$?
+    gd=\$(printf '%s\n' "\$@" | sed -n 's/^--git-dir=//p' | head -1)
+    ( for i in \$(seq 1 200); do mkdir -p "\$gd/objects/late\$i" 2>/dev/null; touch "\$gd/objects/late\$i/x" 2>/dev/null; done ) &
+    exit 0 ;;
+esac
+exec "$real_git" "\$@"
+STUB
+chmod +x "$work/bin/git"
+: > "$work/git.log"
+echo 6 > "$tree/v"
+GH_HEAD=mmm push branch pipelines-build-develop develop mmm
+check "a push stays successful when cleanup races a background writer" "$?/$(contents "$branch")" 0/6
+check "the scratch repo disables auto gc" "$(grep ' push ' "$work/git.log" | grep -c 'gc.auto=0')" 1
+check "the scratch repo disables auto maintenance" "$(grep ' push ' "$work/git.log" | grep -c 'maintenance.auto=false')" 1
+unstub
+
+# Force the scratch cleanup to fail even if the background writer loses the race.
+cat > "$work/bin/rm" <<'STUB'
+#!/usr/bin/env bash
+if [ "$1" = -rf ]; then
+  [ ! -e "${!#}/key" ] && touch "$RUNNER_TEMP/key-removed"
+  exit 1
+fi
+exec /bin/rm "$@"
+STUB
+chmod +x "$work/bin/rm"
+echo 7 > "$tree/v"
+GH_HEAD=nnn push branch pipelines-build-develop develop nnn
+check "failed cleanup keeps a completed push" "$?/$(contents "$branch")" 0/7
+check "key was removed before cleanup" "$(test -e "$work/key-removed" && echo yes)" yes
+/bin/rm "$work/bin/rm"
+
+# --- resolve
+resolve() {
+  out="$work/output"
+  : > "$out"
+  env GITHUB_OUTPUT="$out" REF_TYPE="$1" REF_NAME="$2" EVENT_NAME="${3:-push}" ARTIFACT_PREFIX="${4:-}" \
+    "$here/../resolve/resolve.sh" >/dev/null 2>&1
+  check "resolve $1 $2" "$?" "${5:-0}"
+  deploy=$(sed -n 's/^deploy=//p' "$out"); target=$(sed -n 's/^target=//p' "$out")
+  kind=$(sed -n 's/^kind=//p' "$out"); environment=$(sed -n 's/^environment=//p' "$out")
+}
+resolve branch develop; check "develop deploys" "$deploy/$environment" true/acquia-deploy
+check "the prefix defaults to shadow refs" "$target" gha-build-develop
+resolve branch main; check "main deploys" "$deploy/$environment" true/acquia-deploy
+resolve branch master; check "master does not" "$deploy" false
+resolve tag 1.6.0; check "release tag deploys" "$deploy/$kind/$environment/$target" true/tag/acquia-deploy/gha-build-1.6.0
+resolve tag 1.5; check "a two-part release tag deploys" "$deploy" true
+resolve tag v1.2.3; check "a v-prefixed tag does not" "$deploy" false
+resolve tag 2024-backup; check "a date-like tag does not" "$deploy" false
+resolve tag 1; check "a bare number tag does not" "$deploy" false
+resolve tag backup/foo; check "backup tag does not" "$deploy" false
+resolve branch feature/x; check "a pushed feature branch does not" "$deploy" false
+resolve branch feature/x workflow_dispatch; check "dispatch deploys a feature branch" "$deploy/$environment" true/acquia-deploy-feature
+resolve branch develop push pipelines-build-; check "cutover prefix" "$target" pipelines-build-develop
+resolve tag 1.6.0 push pipelines-build-; check "cutover tag matches the Pipelines name" "$target" pipelines-build-1.6.0
+
+export RELEASE_BRANCHES="develop master" TAG_REGEX='^v[0-9]'
+resolve branch master; check "master deploys" "$deploy" true
+resolve tag v1.2.3; check "release tag deploys" "$deploy/$kind/$environment" true/tag/acquia-deploy
+resolve tag backup/foo; check "backup tag does not" "$deploy" false
+resolve tag vault-1; check "v-word tag does not" "$deploy" false
+resolve branch feature/x; check "a pushed feature branch does not" "$deploy" false
+resolve branch feature/x workflow_dispatch; check "dispatch deploys a feature branch" "$deploy/$environment" true/acquia-deploy-feature
+resolve branch develop push pipelines-build-; check "cutover prefix" "$target" pipelines-build-develop
+
+resolve branch main; check "main excluded on master sites" "$deploy" false
+resolve tag v1; check "short v tag" "$deploy" true
+resolve tag v; check "bare v" "$deploy" false
+
+resolve branch develop push bad..prefix 1
+check "invalid prefix produces no target" "$target" ""
+
 echo "$passed passed, $failed failed"
 [ "$failed" -eq 0 ]

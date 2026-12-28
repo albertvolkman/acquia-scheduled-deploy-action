@@ -1,0 +1,39 @@
+name: Resolve Acquia deployment
+description: Select the destination ref and environment for this GitHub event.
+inputs:
+  release-branches:
+    description: Space-separated release branch names
+    default: 'develop master'
+  release-tag-regex:
+    description: Bash regular expression matching release tags
+    default: '^v[0-9]'
+  artifact-prefix:
+    description: Acquia Git ref prefix
+    default: 'gha-build-'
+outputs:
+  deploy:
+    description: Resolved deploy
+    value: ${{ steps.resolve.outputs.deploy }}
+  kind:
+    description: Resolved kind
+    value: ${{ steps.resolve.outputs.kind }}
+  target:
+    description: Resolved target
+    value: ${{ steps.resolve.outputs.target }}
+  environment:
+    description: Resolved environment
+    value: ${{ steps.resolve.outputs.environment }}
+runs:
+  using: composite
+  steps:
+    - name: Resolve Acquia deployment
+      id: resolve
+      shell: bash
+      env:
+        RELEASE_BRANCHES: ${{ inputs.release-branches }}
+        TAG_REGEX: ${{ inputs.release-tag-regex }}
+        ARTIFACT_PREFIX: ${{ inputs.artifact-prefix }}
+        EVENT_NAME: ${{ github.event_name }}
+        REF_NAME: ${{ github.ref_name }}
+        REF_TYPE: ${{ github.ref_type }}
+      run: bash "$GITHUB_ACTION_PATH/resolve.sh"

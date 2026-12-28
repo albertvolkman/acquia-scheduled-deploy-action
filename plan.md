@@ -1,37 +1,815 @@
-# Harden the shared Acquia action
+# Share the AMA Acquia pipeline
 
-Reference: `dr-finder` `ci/github-actions-build` at `ead2bbe640`. Use the exit trap
-from `scripts/ci-push-artifact` and the offline stubs and counted checks from
-`scripts/test-ci-deploy`. Keep the composite inputs and the order of operations.
+Start at the shared action's local a2f05d7. Keep the root composite and deploy.sh
+for promotion. That preserves the root uses path at new pins and avoids a wrapper.
+COE PR #753 stays pinned to c3dc56ba. Keep resolve, push, verify and build in
+sibling directories. An organization transfer would change only the owner.
 
-1. Move the smoke cases into `scripts/test` first so each subsequent change can
-   run them locally. Keep a composite dry run in smoke.yml. Check invalid inputs,
-   missing credentials and both halves of a failed promotion. A successful switch
-   stays in place if the deploy fails.
-2. Pass the credentials to the CLI through its environment only. Skip
-   `auth:login` and check every mock argument for the fake key and secret.
-3. Make the exit trap best effort after removing the stored login. Reproduce
-   a failed cleanup with a non-writable directory and confirm that the original
-   success or failure survives.
+## Inspection and plan
 
-## Authentication and cleanup
+I compared all five workflows and each of the five scripts by content at the
+revisions below. Four push scripts are identical. Dr. Finder adds the best-effort
+trap and disables Git GC and maintenance, the fix for Healthscience 49921582762.
+Only COE uses variable host keys and a variable Git URL. The resolvers differ in
+one branch and one tag pattern. Keep feature dispatch, tag handling, environments,
+target serialization and checks of the source tip on retries.
 
-I inspected the source inside the pinned Acquia CLI 4.4.0 PHAR.
-[CloudCredentials.php](https://github.com/acquia/cli/blob/4.4.0/src/CloudApi/CloudCredentials.php)
-reads `ACLI_KEY` in `getCloudKey()` and `ACLI_SECRET` in `getCloudSecret()`
-before consulting the datastore (PHAR lines 56–79).
-[ClientService.php](https://github.com/acquia/cli/blob/4.4.0/src/CloudApi/ClientService.php)
-accepts that pair, and [ConnectorFactory.php](https://github.com/acquia/cli/blob/4.4.0/src/CloudApi/ConnectorFactory.php)
-passes it to the SDK. [AuthLoginCommand.php](https://github.com/acquia/cli/blob/4.4.0/src/Command/Auth/AuthLoginCommand.php)
-writes the key and secret to the cloud datastore. Avoid that write entirely.
+1. Extract resolve and Dr. Finder push. Pass verified host keys and Git URL as
+   variables and the SSH key as an environment secret. Exercise the actions with
+   a local bare remote, stubbed GitHub API, competing writers and failed cleanup.
+2. Combine the manifest checks with COE's local CSS/JS matcher, Dr. Finder's copy
+   mode fallback and exact link checks, and the common scans. Keep checks that
+   need site logic in the local verifier. Run both verifiers against each old
+   build and mutate each tree separately. Use the checked-out source for the
+   manifest and hook even after downloading an artifact.
+3. Extract Composer, copies, executable modes and nested Git removal. Always set
+   COMPOSER_EXIT_ON_PATCH_FAILURE=1, including COE. Preserve Dr. Finder's install
+   options. Keep the exact npm commands and theme output handling in site hooks.
+   Compare both Git trees from independent clean builds at the same SHA. Use
+   Lando PHP 8.3 for Composer and the push script's forced add and Git settings.
 
-The bundled `vendor/typhonius/acquia-php-sdk-v2/src/Connector/Connector.php`
-in `createRequest()` (PHAR lines 98–117) caches the OAuth token under
-`$XDG_CACHE_HOME/acquia-php-sdk-v2`. Restrict file creation and remove this
-cache before the general cleanup. If removal of the cache itself fails, a
-runner process with the same UID or root can still read a residual token.
-Use an ephemeral runner for live runs. A custom CLI must also be trusted
-with the credential environment.
+Use scripts/test and actionlint for each change. Only the shared action gets
+commits. The following migration instructions apply to future site PRs.
 
-Run `scripts/test` and `actionlint .github/workflows/smoke.yml` after each
-change. Use fake credentials only. Keep commits local and leave consumer pins alone.
+## Workflow ownership
+
+Keep deploy.yml local for now. A cross-repo workflow_call **can** run the gated
+push. The [called workflow runs in the caller's context](https://docs.github.com/en/actions/reference/workflows-and-actions/reusing-workflow-configurations#github-context).
+Put `environment: ${{ needs.resolve.outputs.environment }}` on the called push
+job. The caller job cannot set environment or pass environment secrets through
+workflow_call. The called job uses that environment's secrets, which take
+precedence over identically named passed secrets. [GitHub environment secrets](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows#using-inputs-and-secrets-in-a-reusable-workflow).
+
+Keep branch and tag filters, job permissions, approvals and the deployment queue
+visible to each site's maintainers during cutover. If the job graph stays the
+same after migration, a reusable workflow can own the three jobs. In either
+case restrict the release environment to trusted refs and gate feature dispatch.
+The sourced manifest and local scripts are executable site code. Scope the key
+to push only, never to the manifest, Composer, theme or verification steps.
+
+## Lockfile exploration
+
+I ran npm ci in clean theme exports with the workflow Node major and lifecycle
+policy. No lockfile was repaired. Preserve npm install for parity even where
+ci succeeds. Dr. Finder already uses npm ci.
+
+| Consumer | Theme directory | Node | Check | Lockfile result |
+|---|---|---|---|---|
+| advocacy-sites | `docroot/sites/end_overdose/themes/custom/end_overdose` | 22 | npm ci | pass |
+| advocacy-sites | `docroot/sites/managed_care/themes/custom/managed_care` | 22 | npm ci | pass |
+| advocacy-sites | `docroot/sites/scope_of_practice/themes/custom/scope_of_practice` | 22 | npm ci | pass |
+| code-of-ethics | `docroot/themes/custom/ama_joe_theme/styleguide` | 20 | npm ci --ignore-scripts --no-audit | fails, Missing: ms@2.1.3 from lock file |
+| code-of-ethics | `docroot/themes/custom/amacoe/styleguide` | 20 | npm ci --ignore-scripts --no-audit | fails, Missing: readable-stream@1.0.34 from lock file |
+| healthscience | `docroot/sites/fip/themes/custom/fip` | 22 | npm ci | pass |
+| ps2-sites | `docroot/sites/acph/themes/custom/acph` | 22 | npm ci | pass |
+| ps2-sites | `docroot/sites/icph/themes/custom/icph` | 22 | npm ci | pass |
+| ps2-sites | `docroot/themes/custom/ps2sites` | 22 | npm ci | pass |
+
+## Proof
+
+The baseline passed 20 checks. Phase 1 passed 112 checks and actionlint.
+The first invalid-prefix assertion incorrectly expected success. The resolver
+rejected it and the corrected test requires failure and an empty output file.
+ The shared push tests use local Git and a stub
+GitHub API. They cover moved branch tips, immutable tags, moved sources, retry,
+lost acknowledgements, races with late writers and forced cleanup failure after
+a successful push. Removal of the private key precedes scratch repo removal.
+
+## Migration checklist
+
+Use a full reviewed commit in place of `SHARED_SHA`. These are proposed patches.
+Every read-only source export was checked out from the local ref listed below.
+- advocacy-sites — `origin/develop` at `7c5888da9711550ae022b421e663217991b2d8ed`
+- code-of-ethics — `ci/github-actions-deploy (PR #753)` at `fef3b389a46daa21a6c756bca5667ba6f91a67f4`
+- dr-finder — `ci/github-actions-build` at `ead2bbe640acf125685b5806e247eaef2076b12c`
+- healthscience — `origin/develop` at `ca686ef46ec2db7564392f076ca26167da2e9f32`
+- ps2-sites — `origin/develop` at `a15a106af3ea208decec31f92ed734b78ff22b62`
+
+Run local bare-repository tests in the shared action. Retain queueing, the two
+verification passes and the site’s workflow triggers. Replace `scripts/test-ci-deploy`
+with shared tests plus a site CI check of its own hooks and built artifacts. Pin
+all four actions to the same reviewed commit after publishing.
+
+### advocacy-sites
+
+- [ ] Move the workflow Git URL into ACQUIA_GIT_URL and the verified contents of .github/acquia_known_hosts into ACQUIA_KNOWN_HOSTS. Retire that file after cutover.
+- [ ] Keep the environment key ACQUIA_DEPLOY_SSH_KEY. Check both environments and the shadow prefix before switching writers.
+- [ ] Add the files below. Make scripts/ci-build-themes executable. Remove scripts/{ci-resolve-deploy,ci-push-artifact,ci-build-artifact,verify-artifact,test-ci-deploy}.
+
+deploy.yml
+
+```diff
+--- a/.github/workflows/deploy.yml
++++ b/.github/workflows/deploy.yml
+@@ -14,5 +14,2 @@
+
+-env:
+-  ACQUIA_GIT_URL: advocacysites@svn-45062.prod.hosting.acquia.com:advocacysites.git
+-
+ jobs:
+@@ -27,15 +24,9 @@
+     steps:
+-      - name: Checkout
+-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+-        with:
+-          persist-credentials: false
+-
+       - name: Resolve deploy target
+         id: resolve
+-        env:
+-          ARTIFACT_PREFIX: ${{ vars.ARTIFACT_PREFIX }}
+-          EVENT_NAME: ${{ github.event_name }}
+-          REF_NAME: ${{ github.ref_name }}
+-          REF_TYPE: ${{ github.ref_type }}
+-        run: scripts/ci-resolve-deploy
++        uses: albertvolkman/acquia-scheduled-deploy-action/resolve@SHARED_SHA
++        with:
++          release-branches: develop master
++          release-tag-regex: '^v[0-9]'
++          artifact-prefix: ${{ vars.ARTIFACT_PREFIX }}
+
+@@ -67,5 +58,2 @@
+
+-      - name: Test the deploy scripts
+-        run: scripts/test-ci-deploy
+-
+       - name: Build
+@@ -73,6 +61,6 @@
+           COMPOSER_AUTH: '{"github-oauth":{"github.com":"${{ secrets.GITHUB_TOKEN }}"}}'
+-        run: scripts/ci-build-artifact
++        uses: albertvolkman/acquia-scheduled-deploy-action/build@SHARED_SHA
+
+       - name: Verify
+-        run: scripts/verify-artifact . "$GITHUB_SHA"
++        uses: albertvolkman/acquia-scheduled-deploy-action/verify@SHARED_SHA
+
+@@ -110,3 +98,3 @@
+
+-      - name: Unpack and verify
++      - name: Unpack
+         run: |
+@@ -114,18 +102,16 @@
+           tar -I zstd -xf "$RUNNER_TEMP/download/artifact.tar.zst" -C "$RUNNER_TEMP/artifact"
+-          scripts/verify-artifact "$RUNNER_TEMP/artifact" "$GITHUB_SHA"
+
+-      - name: Set up the Acquia deploy key
+-        env:
+-          ACQUIA_DEPLOY_SSH_KEY: ${{ secrets.ACQUIA_DEPLOY_SSH_KEY }}
+-        run: |
+-          umask 077
+-          printf '%s\n' "$ACQUIA_DEPLOY_SSH_KEY" > "$RUNNER_TEMP/acquia_deploy_key"
++      - name: Verify unpacked artifact
++        uses: albertvolkman/acquia-scheduled-deploy-action/verify@SHARED_SHA
++        with:
++          tree: ${{ runner.temp }}/artifact
+
+       - name: Push to Acquia
+-        env:
+-          GH_TOKEN: ${{ github.token }}
+-          GIT_SSH_COMMAND: ssh -i ${{ runner.temp }}/acquia_deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=${{ github.workspace }}/.github/acquia_known_hosts
+-          KIND: ${{ needs.resolve.outputs.kind }}
+-          REF_NAME: ${{ github.ref_name }}
+-          TARGET: ${{ needs.resolve.outputs.target }}
+-        run: scripts/ci-push-artifact "$RUNNER_TEMP/artifact" "$KIND" "$TARGET" "$REF_NAME" "$GITHUB_SHA"
++        uses: albertvolkman/acquia-scheduled-deploy-action/push@SHARED_SHA
++        with:
++          tree: ${{ runner.temp }}/artifact
++          kind: ${{ needs.resolve.outputs.kind }}
++          target: ${{ needs.resolve.outputs.target }}
++          git-url: ${{ vars.ACQUIA_GIT_URL }}
++          known-hosts: ${{ vars.ACQUIA_KNOWN_HOSTS }}
++          ssh-key: ${{ secrets.ACQUIA_DEPLOY_SSH_KEY }}
+```
+
+.github/acquia-artifact.sh
+
+```bash
+copies=(
+  docroot/sites/sites.php=conf/pipelines/sites.php
+  docroot/sites/rh/settings.php=conf/drupal/settings.rh.php
+  docroot/sites/rh/settings.pipelines.php=conf/pipelines/settings.rh.pipelines.php
+  docroot/sites/rh/services.yml=conf/drupal/services.rh.yml
+  docroot/sites/rh/memcache.yml=conf/drupal/memcache.yml
+  docroot/sites/end_overdose/settings.php=conf/drupal/settings.end_overdose.php
+  docroot/sites/end_overdose/settings.pipelines.php=conf/pipelines/settings.end_overdose.pipelines.php
+  docroot/sites/end_overdose/services.yml=conf/drupal/services.end_overdose.yml
+  docroot/sites/end_overdose/memcache.yml=conf/drupal/memcache.yml
+  docroot/sites/managed_care/settings.php=conf/drupal/settings.managed_care.php
+  docroot/sites/managed_care/settings.pipelines.php=conf/pipelines/settings.managed_care.pipelines.php
+  docroot/sites/managed_care/services.yml=conf/drupal/services.managed_care.yml
+  docroot/sites/managed_care/memcache.yml=conf/drupal/memcache.yml
+  docroot/sites/scope_of_practice/settings.php=conf/drupal/settings.scope_of_practice.php
+  docroot/sites/scope_of_practice/settings.pipelines.php=conf/pipelines/settings.scope_of_practice.pipelines.php
+  docroot/sites/scope_of_practice/services.yml=conf/drupal/services.scope_of_practice.yml
+  docroot/sites/scope_of_practice/memcache.yml=conf/drupal/memcache.yml
+)
+required_files=(
+  vendor/autoload.php
+  docroot/core/lib/Drupal.php
+  docroot/index.php
+  docroot/autoload.php
+)
+executables=(vendor/acquia/cli/acli.phar)
+htaccess_markers=(
+  'RewriteEngine on'
+  '=== For end-overdose-epidemic.org ==='
+)
+libraries=(
+  docroot/sites/end_overdose/themes/custom/end_overdose/end_overdose.libraries.yml
+  docroot/sites/managed_care/themes/custom/managed_care/managed_care.libraries.yml
+  docroot/sites/scope_of_practice/themes/custom/scope_of_practice/scope_of_practice.libraries.yml
+)
+prune_extra=(
+  docroot/sites/end_overdose/themes/custom/end_overdose/node_modules
+  docroot/sites/managed_care/themes/custom/managed_care/node_modules
+  docroot/sites/scope_of_practice/themes/custom/scope_of_practice/node_modules
+)
+```
+
+scripts/ci-build-themes
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+
+for site in end_overdose managed_care scope_of_practice; do
+  (cd "docroot/sites/$site/themes/custom/$site" && npm install && npm run prod)
+done
+```
+
+### code-of-ethics
+
+- [ ] Retain the existing Git URL and SSH host variables.
+- [ ] Keep the environment key ACQUIA_DEPLOY_SSH_KEY. Check both environments and the shadow prefix before switching writers.
+- [ ] Add the files below. Make scripts/ci-build-themes executable. Remove scripts/{ci-resolve-deploy,ci-push-artifact,ci-build-artifact,verify-artifact,test-ci-deploy}.
+
+deploy.yml
+
+```diff
+--- a/.github/workflows/deploy.yml
++++ b/.github/workflows/deploy.yml
+@@ -24,15 +24,9 @@
+     steps:
+-      - name: Checkout
+-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+-        with:
+-          persist-credentials: false
+-
+       - name: Resolve deploy target
+         id: resolve
+-        env:
+-          ARTIFACT_PREFIX: ${{ vars.ARTIFACT_PREFIX }}
+-          EVENT_NAME: ${{ github.event_name }}
+-          REF_NAME: ${{ github.ref_name }}
+-          REF_TYPE: ${{ github.ref_type }}
+-        run: scripts/ci-resolve-deploy
++        uses: albertvolkman/acquia-scheduled-deploy-action/resolve@SHARED_SHA
++        with:
++          release-branches: develop main
++          release-tag-regex: '^v[0-9]'
++          artifact-prefix: ${{ vars.ARTIFACT_PREFIX }}
+
+@@ -64,5 +58,2 @@
+
+-      - name: Test the deploy scripts
+-        run: scripts/test-ci-deploy
+-
+       - name: Build
+@@ -70,6 +61,6 @@
+           COMPOSER_AUTH: '{"github-oauth":{"github.com":"${{ secrets.GITHUB_TOKEN }}"}}'
+-        run: scripts/ci-build-artifact
++        uses: albertvolkman/acquia-scheduled-deploy-action/build@SHARED_SHA
+
+       - name: Verify
+-        run: scripts/verify-artifact . "$GITHUB_SHA"
++        uses: albertvolkman/acquia-scheduled-deploy-action/verify@SHARED_SHA
+
+@@ -107,3 +98,3 @@
+
+-      - name: Unpack and verify
++      - name: Unpack
+         run: |
+@@ -111,23 +102,16 @@
+           tar -I zstd -xf "$RUNNER_TEMP/download/artifact.tar.zst" -C "$RUNNER_TEMP/artifact"
+-          scripts/verify-artifact "$RUNNER_TEMP/artifact" "$GITHUB_SHA"
+
+-      - name: Set up the Acquia deploy key
+-        env:
+-          ACQUIA_KNOWN_HOSTS: ${{ vars.ACQUIA_KNOWN_HOSTS }}
+-          ACQUIA_DEPLOY_SSH_KEY: ${{ secrets.ACQUIA_DEPLOY_SSH_KEY }}
+-        run: |
+-          : "${ACQUIA_KNOWN_HOSTS:?Set ACQUIA_KNOWN_HOSTS to the verified Acquia SSH host keys}"
+-          : "${ACQUIA_DEPLOY_SSH_KEY:?Set the ACQUIA_DEPLOY_SSH_KEY environment secret}"
+-          umask 077
+-          printf '%s\n' "$ACQUIA_KNOWN_HOSTS" > "$RUNNER_TEMP/acquia_known_hosts"
+-          printf '%s\n' "$ACQUIA_DEPLOY_SSH_KEY" > "$RUNNER_TEMP/acquia_deploy_key"
++      - name: Verify unpacked artifact
++        uses: albertvolkman/acquia-scheduled-deploy-action/verify@SHARED_SHA
++        with:
++          tree: ${{ runner.temp }}/artifact
+
+       - name: Push to Acquia
+-        env:
+-          ACQUIA_GIT_URL: ${{ vars.ACQUIA_GIT_URL }}
+-          GH_TOKEN: ${{ github.token }}
+-          GIT_SSH_COMMAND: ssh -i ${{ runner.temp }}/acquia_deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=${{ runner.temp }}/acquia_known_hosts
+-          KIND: ${{ needs.resolve.outputs.kind }}
+-          REF_NAME: ${{ github.ref_name }}
+-          TARGET: ${{ needs.resolve.outputs.target }}
+-        run: scripts/ci-push-artifact "$RUNNER_TEMP/artifact" "$KIND" "$TARGET" "$REF_NAME" "$GITHUB_SHA"
++        uses: albertvolkman/acquia-scheduled-deploy-action/push@SHARED_SHA
++        with:
++          tree: ${{ runner.temp }}/artifact
++          kind: ${{ needs.resolve.outputs.kind }}
++          target: ${{ needs.resolve.outputs.target }}
++          git-url: ${{ vars.ACQUIA_GIT_URL }}
++          known-hosts: ${{ vars.ACQUIA_KNOWN_HOSTS }}
++          ssh-key: ${{ secrets.ACQUIA_DEPLOY_SSH_KEY }}
+```
+
+.github/acquia-artifact.sh
+
+```bash
+required_files=(
+  vendor/autoload.php
+  docroot/core/lib/Drupal.php
+  docroot/sites/sites.php
+  docroot/sites/amacoedb/settings.php
+  docroot/sites/joedb/settings.php
+)
+executables=(vendor/acquia/cli/acli.phar)
+libraries=(
+  docroot/themes/custom/ama_joe_theme/ama_joe_theme.libraries.yml
+  docroot/themes/custom/amacoe/amacoe.libraries.yml
+)
+asset_skip=(docroot/themes/custom/ama_joe_theme/css/style.min.css)
+prune_extra=(
+  docroot/themes/custom/ama_joe_theme/styleguide/node_modules
+  docroot/themes/custom/amacoe/styleguide/node_modules
+)
+```
+
+scripts/ci-build-themes
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+
+build_theme() {
+  local theme="docroot/themes/custom/$1" dir
+  shift
+  (
+    cd "$theme/styleguide"
+    # Both lockfiles lack transitive dependencies. Skip unused browser and native installers.
+    npm install --ignore-scripts --no-audit
+    node_modules/.bin/gulp production-deploy
+    git restore -- package-lock.json
+  )
+  for dir in "$@"; do
+    cp -R "$theme/styleguide/public/assets/$dir" "$theme/$dir"
+  done
+}
+
+build_theme amacoe css fonts icons images js twig
+build_theme ama_joe_theme css icons images js
+
+# JOE's Gulp task copies only JavaScript from the vendor tree and skips audio.
+joe=docroot/themes/custom/ama_joe_theme
+cp -R "$joe/styleguide/source/assets/audio" "$joe/audio"
+cp "$joe/styleguide/source/assets/js/vendor/fullpage.js/dist/fullpage.css" "$joe/js/vendor/fullpage.js/dist/"
+```
+
+scripts/verify-artifact.local
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+
+tree=$1
+sha=$2
+fail() { echo "$*" >&2; exit 1; }
+for name in amacoe ama_joe_theme; do
+  theme="$tree/docroot/themes/custom/$name"
+  for dir in css js images; do
+    [ -n "$(ls -A "$theme/$dir" 2>/dev/null)" ] || fail "empty theme assets: $dir"
+  done
+done
+```
+
+### dr-finder
+
+- [ ] Move the workflow Git URL into ACQUIA_GIT_URL and the verified contents of .github/acquia_known_hosts into ACQUIA_KNOWN_HOSTS. Retire that file after cutover.
+- [ ] Keep the environment key ACQUIA_DEPLOY_SSH_KEY. Check both environments and the shadow prefix before switching writers.
+- [ ] Add the files below. Make scripts/ci-build-themes executable. Remove scripts/{ci-resolve-deploy,ci-push-artifact,ci-build-artifact,verify-artifact,test-ci-deploy}.
+
+deploy.yml
+
+```diff
+--- a/.github/workflows/deploy.yml
++++ b/.github/workflows/deploy.yml
+@@ -14,5 +14,2 @@
+
+-env:
+-  ACQUIA_GIT_URL: drfinder@svn-37631.prod.hosting.acquia.com:drfinder.git
+-
+ jobs:
+@@ -27,15 +24,9 @@
+     steps:
+-      - name: Checkout
+-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+-        with:
+-          persist-credentials: false
+-
+       - name: Resolve deploy target
+         id: resolve
+-        env:
+-          ARTIFACT_PREFIX: ${{ vars.ARTIFACT_PREFIX }}
+-          EVENT_NAME: ${{ github.event_name }}
+-          REF_NAME: ${{ github.ref_name }}
+-          REF_TYPE: ${{ github.ref_type }}
+-        run: scripts/ci-resolve-deploy
++        uses: albertvolkman/acquia-scheduled-deploy-action/resolve@SHARED_SHA
++        with:
++          release-branches: develop main
++          release-tag-regex: '^[0-9]+\.[0-9]'
++          artifact-prefix: ${{ vars.ARTIFACT_PREFIX }}
+
+@@ -67,5 +58,2 @@
+
+-      - name: Test the deploy scripts
+-        run: scripts/test-ci-deploy
+-
+       - name: Build
+@@ -73,6 +61,8 @@
+           COMPOSER_AUTH: '{"github-oauth":{"github.com":"${{ secrets.GITHUB_TOKEN }}"}}'
+-        run: scripts/ci-build-artifact
++        uses: albertvolkman/acquia-scheduled-deploy-action/build@SHARED_SHA
++        with:
++          composer-flags: --optimize-autoloader --no-interaction --prefer-dist
+
+       - name: Verify
+-        run: scripts/verify-artifact . "$GITHUB_SHA"
++        uses: albertvolkman/acquia-scheduled-deploy-action/verify@SHARED_SHA
+
+@@ -110,3 +100,3 @@
+
+-      - name: Unpack and verify
++      - name: Unpack
+         run: |
+@@ -114,18 +104,16 @@
+           tar -I zstd -xf "$RUNNER_TEMP/download/artifact.tar.zst" -C "$RUNNER_TEMP/artifact"
+-          scripts/verify-artifact "$RUNNER_TEMP/artifact" "$GITHUB_SHA"
+
+-      - name: Set up the Acquia deploy key
+-        env:
+-          ACQUIA_DEPLOY_SSH_KEY: ${{ secrets.ACQUIA_DEPLOY_SSH_KEY }}
+-        run: |
+-          umask 077
+-          printf '%s\n' "$ACQUIA_DEPLOY_SSH_KEY" > "$RUNNER_TEMP/acquia_deploy_key"
++      - name: Verify unpacked artifact
++        uses: albertvolkman/acquia-scheduled-deploy-action/verify@SHARED_SHA
++        with:
++          tree: ${{ runner.temp }}/artifact
+
+       - name: Push to Acquia
+-        env:
+-          GH_TOKEN: ${{ github.token }}
+-          GIT_SSH_COMMAND: ssh -i ${{ runner.temp }}/acquia_deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=${{ github.workspace }}/.github/acquia_known_hosts
+-          KIND: ${{ needs.resolve.outputs.kind }}
+-          REF_NAME: ${{ github.ref_name }}
+-          TARGET: ${{ needs.resolve.outputs.target }}
+-        run: scripts/ci-push-artifact "$RUNNER_TEMP/artifact" "$KIND" "$TARGET" "$REF_NAME" "$GITHUB_SHA"
++        uses: albertvolkman/acquia-scheduled-deploy-action/push@SHARED_SHA
++        with:
++          tree: ${{ runner.temp }}/artifact
++          kind: ${{ needs.resolve.outputs.kind }}
++          target: ${{ needs.resolve.outputs.target }}
++          git-url: ${{ vars.ACQUIA_GIT_URL }}
++          known-hosts: ${{ vars.ACQUIA_KNOWN_HOSTS }}
++          ssh-key: ${{ secrets.ACQUIA_DEPLOY_SSH_KEY }}
+```
+
+.github/acquia-artifact.sh
+
+```bash
+copies=(docroot/sites/default/settings.acquia-pipelines.php=config/pipelines/settings.acquia-pipelines.php)
+required_files=(
+  vendor/autoload.php
+  docroot/core/lib/Drupal.php
+  docroot/index.php
+  docroot/autoload.php
+)
+executables=(vendor/bin/drush)
+htaccess_markers=('RewriteEngine on')
+links=(
+  docroot/themes/custom/ama_dr_finder/css=styleguide/public/assets/css
+  docroot/themes/custom/ama_dr_finder/icons=styleguide/public/assets/icons
+  docroot/themes/custom/ama_dr_finder/fonts=styleguide/public/assets/fonts
+  docroot/themes/custom/ama_dr_finder/images=styleguide/public/assets/images
+  docroot/themes/custom/ama_dr_finder/js=styleguide/public/assets/js
+  docroot/themes/custom/ama_dr_finder/twig=styleguide/public/assets/twig
+)
+libraries=(docroot/themes/custom/ama_dr_finder/ama_dr_finder.libraries.yml)
+prune_extra=(docroot/themes/custom/ama_dr_finder/styleguide/node_modules)
+```
+
+scripts/ci-build-themes
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+
+theme=docroot/themes/custom/ama_dr_finder
+(cd "$theme/styleguide" && npm ci && npx gulp production-deploy)
+for dir in css icons fonts images js twig; do
+  ln -sfn "styleguide/public/assets/$dir" "$theme/$dir"
+done
+```
+
+scripts/verify-artifact.local
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+
+tree=$1
+sha=$2
+fail() { echo "$*" >&2; exit 1; }
+append=$(git show "$sha:assets/robots-append.txt")
+robots=$(cat "$tree/docroot/robots.txt" 2>/dev/null || true)
+[ -n "$append" ] && [ "${robots%"$append"}" != "$robots" ] || fail "docroot/robots.txt does not end with assets/robots-append.txt"
+theme="$tree/docroot/themes/custom/ama_dr_finder"
+[ -n "$(find "$theme/styleguide/public/assets/twig/" -name '*.twig' -print -quit 2>/dev/null)" ] || fail "no styleguide twig templates were built"
+```
+
+### healthscience
+
+- [ ] Move the workflow Git URL into ACQUIA_GIT_URL and the verified contents of .github/acquia_known_hosts into ACQUIA_KNOWN_HOSTS. Retire that file after cutover.
+- [ ] Keep the environment key ACQUIA_DEPLOY_SSH_KEY. Check both environments and the shadow prefix before switching writers.
+- [ ] Add the files below. Make scripts/ci-build-themes executable. Remove scripts/{ci-resolve-deploy,ci-push-artifact,ci-build-artifact,verify-artifact,test-ci-deploy}.
+
+deploy.yml
+
+```diff
+--- a/.github/workflows/deploy.yml
++++ b/.github/workflows/deploy.yml
+@@ -14,5 +14,2 @@
+
+-env:
+-  ACQUIA_GIT_URL: healthscience@svn-45062.prod.hosting.acquia.com:healthscience.git
+-
+ jobs:
+@@ -27,15 +24,9 @@
+     steps:
+-      - name: Checkout
+-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+-        with:
+-          persist-credentials: false
+-
+       - name: Resolve deploy target
+         id: resolve
+-        env:
+-          ARTIFACT_PREFIX: ${{ vars.ARTIFACT_PREFIX }}
+-          EVENT_NAME: ${{ github.event_name }}
+-          REF_NAME: ${{ github.ref_name }}
+-          REF_TYPE: ${{ github.ref_type }}
+-        run: scripts/ci-resolve-deploy
++        uses: albertvolkman/acquia-scheduled-deploy-action/resolve@SHARED_SHA
++        with:
++          release-branches: develop main
++          release-tag-regex: '^v[0-9]'
++          artifact-prefix: ${{ vars.ARTIFACT_PREFIX }}
+
+@@ -67,5 +58,2 @@
+
+-      - name: Test the deploy scripts
+-        run: scripts/test-ci-deploy
+-
+       - name: Build
+@@ -73,6 +61,6 @@
+           COMPOSER_AUTH: '{"github-oauth":{"github.com":"${{ secrets.GITHUB_TOKEN }}"}}'
+-        run: scripts/ci-build-artifact
++        uses: albertvolkman/acquia-scheduled-deploy-action/build@SHARED_SHA
+
+       - name: Verify
+-        run: scripts/verify-artifact . "$GITHUB_SHA"
++        uses: albertvolkman/acquia-scheduled-deploy-action/verify@SHARED_SHA
+
+@@ -110,3 +98,3 @@
+
+-      - name: Unpack and verify
++      - name: Unpack
+         run: |
+@@ -114,18 +102,16 @@
+           tar -I zstd -xf "$RUNNER_TEMP/download/artifact.tar.zst" -C "$RUNNER_TEMP/artifact"
+-          scripts/verify-artifact "$RUNNER_TEMP/artifact" "$GITHUB_SHA"
+
+-      - name: Set up the Acquia deploy key
+-        env:
+-          ACQUIA_DEPLOY_SSH_KEY: ${{ secrets.ACQUIA_DEPLOY_SSH_KEY }}
+-        run: |
+-          umask 077
+-          printf '%s\n' "$ACQUIA_DEPLOY_SSH_KEY" > "$RUNNER_TEMP/acquia_deploy_key"
++      - name: Verify unpacked artifact
++        uses: albertvolkman/acquia-scheduled-deploy-action/verify@SHARED_SHA
++        with:
++          tree: ${{ runner.temp }}/artifact
+
+       - name: Push to Acquia
+-        env:
+-          GH_TOKEN: ${{ github.token }}
+-          GIT_SSH_COMMAND: ssh -i ${{ runner.temp }}/acquia_deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=${{ github.workspace }}/.github/acquia_known_hosts
+-          KIND: ${{ needs.resolve.outputs.kind }}
+-          REF_NAME: ${{ github.ref_name }}
+-          TARGET: ${{ needs.resolve.outputs.target }}
+-        run: scripts/ci-push-artifact "$RUNNER_TEMP/artifact" "$KIND" "$TARGET" "$REF_NAME" "$GITHUB_SHA"
++        uses: albertvolkman/acquia-scheduled-deploy-action/push@SHARED_SHA
++        with:
++          tree: ${{ runner.temp }}/artifact
++          kind: ${{ needs.resolve.outputs.kind }}
++          target: ${{ needs.resolve.outputs.target }}
++          git-url: ${{ vars.ACQUIA_GIT_URL }}
++          known-hosts: ${{ vars.ACQUIA_KNOWN_HOSTS }}
++          ssh-key: ${{ secrets.ACQUIA_DEPLOY_SSH_KEY }}
+```
+
+.github/acquia-artifact.sh
+
+```bash
+copies=(
+  docroot/sites/sites.php=conf/pipelines/sites.php
+  docroot/sites/fip/settings.php=conf/drupal/settings.fip.php
+  docroot/sites/fip/settings.pipelines.php=conf/pipelines/settings.fip.pipelines.php
+  docroot/sites/fip/services.yml=conf/drupal/services.fip.yml
+  docroot/sites/fip/memcache.yml=conf/drupal/memcache.yml
+)
+required_files=(
+  vendor/autoload.php
+  docroot/core/lib/Drupal.php
+  docroot/index.php
+  docroot/autoload.php
+)
+executables=(vendor/acquia/cli/acli.phar)
+htaccess_markers=(
+  'RewriteEngine on'
+  '=== For firearminjuryprevention.org ==='
+)
+libraries=(docroot/sites/fip/themes/custom/fip/fip.libraries.yml)
+prune_extra=(docroot/sites/fip/themes/custom/fip/node_modules)
+```
+
+scripts/ci-build-themes
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+
+for site in fip; do
+  (cd "docroot/sites/$site/themes/custom/$site" && npm install && npm run prod)
+done
+```
+
+### ps2-sites
+
+- [ ] Move the workflow Git URL into ACQUIA_GIT_URL and the verified contents of .github/acquia_known_hosts into ACQUIA_KNOWN_HOSTS. Retire that file after cutover.
+- [ ] Keep the environment key ACQUIA_DEPLOY_SSH_KEY. Check both environments and the shadow prefix before switching writers.
+- [ ] Add the files below. Make scripts/ci-build-themes executable. Remove scripts/{ci-resolve-deploy,ci-push-artifact,ci-build-artifact,verify-artifact,test-ci-deploy}.
+
+deploy.yml
+
+```diff
+--- a/.github/workflows/deploy.yml
++++ b/.github/workflows/deploy.yml
+@@ -14,5 +14,2 @@
+
+-env:
+-  ACQUIA_GIT_URL: ps2sites@svn-45062.prod.hosting.acquia.com:ps2sites.git
+-
+ jobs:
+@@ -27,15 +24,9 @@
+     steps:
+-      - name: Checkout
+-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+-        with:
+-          persist-credentials: false
+-
+       - name: Resolve deploy target
+         id: resolve
+-        env:
+-          ARTIFACT_PREFIX: ${{ vars.ARTIFACT_PREFIX }}
+-          EVENT_NAME: ${{ github.event_name }}
+-          REF_NAME: ${{ github.ref_name }}
+-          REF_TYPE: ${{ github.ref_type }}
+-        run: scripts/ci-resolve-deploy
++        uses: albertvolkman/acquia-scheduled-deploy-action/resolve@SHARED_SHA
++        with:
++          release-branches: develop master
++          release-tag-regex: '^v[0-9]'
++          artifact-prefix: ${{ vars.ARTIFACT_PREFIX }}
+
+@@ -67,5 +58,2 @@
+
+-      - name: Test the deploy scripts
+-        run: scripts/test-ci-deploy
+-
+       - name: Build
+@@ -73,6 +61,6 @@
+           COMPOSER_AUTH: '{"github-oauth":{"github.com":"${{ secrets.GITHUB_TOKEN }}"}}'
+-        run: scripts/ci-build-artifact
++        uses: albertvolkman/acquia-scheduled-deploy-action/build@SHARED_SHA
+
+       - name: Verify
+-        run: scripts/verify-artifact . "$GITHUB_SHA"
++        uses: albertvolkman/acquia-scheduled-deploy-action/verify@SHARED_SHA
+
+@@ -110,3 +98,3 @@
+
+-      - name: Unpack and verify
++      - name: Unpack
+         run: |
+@@ -114,18 +102,16 @@
+           tar -I zstd -xf "$RUNNER_TEMP/download/artifact.tar.zst" -C "$RUNNER_TEMP/artifact"
+-          scripts/verify-artifact "$RUNNER_TEMP/artifact" "$GITHUB_SHA"
+
+-      - name: Set up the Acquia deploy key
+-        env:
+-          ACQUIA_DEPLOY_SSH_KEY: ${{ secrets.ACQUIA_DEPLOY_SSH_KEY }}
+-        run: |
+-          umask 077
+-          printf '%s\n' "$ACQUIA_DEPLOY_SSH_KEY" > "$RUNNER_TEMP/acquia_deploy_key"
++      - name: Verify unpacked artifact
++        uses: albertvolkman/acquia-scheduled-deploy-action/verify@SHARED_SHA
++        with:
++          tree: ${{ runner.temp }}/artifact
+
+       - name: Push to Acquia
+-        env:
+-          GH_TOKEN: ${{ github.token }}
+-          GIT_SSH_COMMAND: ssh -i ${{ runner.temp }}/acquia_deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=${{ github.workspace }}/.github/acquia_known_hosts
+-          KIND: ${{ needs.resolve.outputs.kind }}
+-          REF_NAME: ${{ github.ref_name }}
+-          TARGET: ${{ needs.resolve.outputs.target }}
+-        run: scripts/ci-push-artifact "$RUNNER_TEMP/artifact" "$KIND" "$TARGET" "$REF_NAME" "$GITHUB_SHA"
++        uses: albertvolkman/acquia-scheduled-deploy-action/push@SHARED_SHA
++        with:
++          tree: ${{ runner.temp }}/artifact
++          kind: ${{ needs.resolve.outputs.kind }}
++          target: ${{ needs.resolve.outputs.target }}
++          git-url: ${{ vars.ACQUIA_GIT_URL }}
++          known-hosts: ${{ vars.ACQUIA_KNOWN_HOSTS }}
++          ssh-key: ${{ secrets.ACQUIA_DEPLOY_SSH_KEY }}
+```
+
+.github/acquia-artifact.sh
+
+```bash
+copies=(
+  docroot/sites/sites.php=conf/pipelines/sites.php
+  docroot/sites/ps2sites/settings.php=conf/drupal/settings.ps2sites.php
+  docroot/sites/ps2sites/settings.pipelines.php=conf/pipelines/settings.ps2sites.pipelines.php
+  docroot/sites/ps2sites/services.yml=conf/drupal/services.ps2sites.yml
+  docroot/sites/ps2sites/memcache.yml=conf/drupal/memcache.yml
+  docroot/sites/acph/settings.php=conf/drupal/settings.acph.php
+  docroot/sites/acph/settings.pipelines.php=conf/pipelines/settings.acph.pipelines.php
+  docroot/sites/acph/services.yml=conf/drupal/services.acph.yml
+  docroot/sites/acph/memcache.yml=conf/drupal/memcache.yml
+  docroot/sites/icph/settings.php=conf/drupal/settings.icph.php
+  docroot/sites/icph/settings.pipelines.php=conf/pipelines/settings.icph.pipelines.php
+  docroot/sites/icph/services.yml=conf/drupal/services.icph.yml
+  docroot/sites/icph/memcache.yml=conf/drupal/memcache.yml
+)
+required_files=(
+  vendor/autoload.php
+  docroot/core/lib/Drupal.php
+  docroot/index.php
+  docroot/autoload.php
+)
+executables=(vendor/acquia/cli/acli.phar)
+htaccess_markers=(
+  'RewriteEngine on'
+  'Redirects for Multisite Domains to www + https'
+)
+libraries=(
+  docroot/sites/acph/themes/custom/acph/acph.libraries.yml
+  docroot/sites/icph/themes/custom/icph/icph.libraries.yml
+  docroot/themes/custom/ps2sites/ps2sites.libraries.yml
+)
+prune_extra=(
+  docroot/sites/acph/themes/custom/acph/node_modules
+  docroot/sites/icph/themes/custom/icph/node_modules
+  docroot/themes/custom/ps2sites/node_modules
+)
+```
+
+scripts/ci-build-themes
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+
+for site in ps2sites acph icph; do
+  theme="docroot/sites/$site/themes/custom/$site"
+  [ "$site" != ps2sites ] || theme=docroot/themes/custom/ps2sites
+  (cd "$theme" && npm install && npm run prod)
+done
+```
