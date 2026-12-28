@@ -25,6 +25,7 @@ if [[ "$DRY_RUN" == true ]]; then
   exit 0
 fi
 [[ -n "$API_KEY" && -n "$API_SECRET" ]] || fail "API key and secret are required for live runs"
+export -n API_KEY API_SECRET
 workdir=$(mktemp -d "${RUNNER_TEMP:-/tmp}/acli.XXXXXX")
 trap 'rm -rf -- "$workdir"' EXIT
 export HOME="$workdir" XDG_CONFIG_HOME="$workdir/config" XDG_CACHE_HOME="$workdir/cache"
@@ -35,11 +36,12 @@ if [[ -z "$CLI_PATH" ]]; then
   printf '%s  %s\n' '86af4d5a31b7bd8250ae1a028c8d99729a2219d434102d9b1dfc552ece5d4f63' "$workdir/acli.phar" | sha256sum --check --status || fail "Acquia CLI checksum mismatch"
   acli=(php "$workdir/acli.phar")
 fi
-"${acli[@]}" auth:login --key="$API_KEY" --secret="$API_SECRET" --no-interaction
-unset API_KEY API_SECRET
+run_acli() {
+  ACLI_KEY="$API_KEY" ACLI_SECRET="$API_SECRET" "${acli[@]}" "$@" --task-wait --no-interaction
+}
 if [[ "$OPERATION" != deploy ]]; then
-  "${acli[@]}" api:environments:code-switch "$switch_target" "$REF" --task-wait --no-interaction
+  run_acli api:environments:code-switch "$switch_target" "$REF"
 fi
 if [[ "$OPERATION" != switch ]]; then
-  "${acli[@]}" api:environments:code-deploy "$TARGET" "$SOURCE" --task-wait --no-interaction
+  run_acli api:environments:code-deploy "$TARGET" "$SOURCE"
 fi

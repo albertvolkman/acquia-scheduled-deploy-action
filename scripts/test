@@ -22,11 +22,14 @@ export TARGET=example.test SOURCE=example.dev REF=gha-build-develop
 export API_KEY=fake-key API_SECRET=fake-secret DRY_RUN=false
 cat > "$CLI_PATH" <<'MOCK'
 #!/usr/bin/env bash
-if [[ "$1" == auth:login ]]; then
-  echo "$1" >> "$RUNNER_TEMP/calls"
-  exit 0
-fi
+for arg in "$@"; do
+  if [[ "$arg" == *fake-key* || "$arg" == *fake-secret* ]]; then
+    echo "credential in argv" >> "$RUNNER_TEMP/calls"
+    exit 1
+  fi
+done
 echo "$*" >> "$RUNNER_TEMP/calls"
+[[ "${ACLI_KEY:-}" == fake-key && "${ACLI_SECRET:-}" == fake-secret ]] || exit 1
 case "$1" in
   api:environments:code-switch)
     [[ "${FAIL_SWITCH:-}" != true ]] || exit 1
@@ -65,21 +68,17 @@ SOURCE=-dev reject promote "leading dash in source"
 REF=-branch reject promote "leading dash in ref"
 
 TARGET="$SOURCE" run switch
-check "switch" "$?/$(cat "$work/calls")" "0/auth:login
-$switch"
+check "switch" "$?/$(cat "$work/calls")" "0/$switch"
 run deploy
-check "deploy" "$?/$(cat "$work/calls")" "0/auth:login
-$deploy"
+check "deploy" "$?/$(cat "$work/calls")" "0/$deploy"
 run promote
-check "promotion switches before deploying" "$?/$(cat "$work/calls")" "0/auth:login
-$switch
+check "promotion switches before deploying" "$?/$(cat "$work/calls")" "0/$switch
 $deploy"
+check "credentials stay out of argv" "$(grep -c 'credential in argv' "$work/calls")" 0
 FAIL_SWITCH=true run promote
-check "a failed switch blocks deployment" "$?/$(cat "$work/calls")" "1/auth:login
-$switch"
+check "a failed switch blocks deployment" "$?/$(cat "$work/calls")" "1/$switch"
 FAIL_DEPLOY=true run promote
-check "a failed deployment fails promotion" "$?/$(cat "$work/calls")" "1/auth:login
-$switch
+check "a failed deployment fails promotion" "$?/$(cat "$work/calls")" "1/$switch
 $deploy"
 check "the source stays switched" "$(cat "$work/switched")" "$SOURCE $REF"
 
