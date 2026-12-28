@@ -4,7 +4,7 @@ set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d) || exit 1
-trap 'rm -rf -- "$work"' EXIT
+trap 'chmod -R u+w "$work"; rm -rf -- "$work"' EXIT
 passed=0
 failed=0
 check() {
@@ -36,7 +36,15 @@ case "$1" in
     echo "$2 $3" > "$RUNNER_TEMP/switched"
     ;;
   api:environments:code-deploy)
-    [[ "${FAIL_DEPLOY:-}" != true ]] || exit 1
+    if [[ "${BLOCK_CLEANUP:-}" == true ]]; then
+      echo "$HOME" > "$RUNNER_TEMP/home"
+      mkdir "$HOME/locked"
+      touch "$HOME/locked/file"
+      chmod 500 "$HOME/locked"
+      mkdir -p "$XDG_CACHE_HOME/acquia-php-sdk-v2"
+      echo token > "$XDG_CACHE_HOME/acquia-php-sdk-v2/token"
+    fi
+    [[ "${FAIL_DEPLOY:-}" != true ]] || exit 23
     ;;
   *) exit 1 ;;
 esac
@@ -78,9 +86,29 @@ check "credentials stay out of argv" "$(grep -c 'credential in argv' "$work/call
 FAIL_SWITCH=true run promote
 check "a failed switch blocks deployment" "$?/$(cat "$work/calls")" "1/$switch"
 FAIL_DEPLOY=true run promote
-check "a failed deployment fails promotion" "$?/$(cat "$work/calls")" "1/$switch
+check "a failed deployment fails promotion" "$?/$(cat "$work/calls")" "23/$switch
 $deploy"
 check "the source stays switched" "$(cat "$work/switched")" "$SOURCE $REF"
+
+# Root can unlink files even in a read-only directory.
+if [[ $EUID == 0 ]]; then
+  cat > "$work/rm" <<'STUB'
+#!/usr/bin/env bash
+[[ "${!#}" != "$HOME" || ! -e "$HOME/locked/file" ]] || exit 1
+exec /bin/rm "$@"
+STUB
+  chmod +x "$work/rm"
+fi
+PATH="$work:$PATH" BLOCK_CLEANUP=true run promote
+check "cleanup failure preserves a successful promotion" "$?/$(cat "$work/calls")" "0/$switch
+$deploy"
+home=$(cat "$work/home")
+test -f "$home/locked/file"
+check "the locked file survived cleanup" "$?" 0
+test ! -e "$home/cache/acquia-php-sdk-v2/token"
+check "the token cache was removed" "$?" 0
+PATH="$work:$PATH" BLOCK_CLEANUP=true FAIL_DEPLOY=true run promote
+check "cleanup failure preserves a failed deployment" "$?" 23
 
 echo "$passed passed, $failed failed"
 [ "$failed" -eq 0 ]

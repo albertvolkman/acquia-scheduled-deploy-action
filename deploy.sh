@@ -26,8 +26,13 @@ if [[ "$DRY_RUN" == true ]]; then
 fi
 [[ -n "$API_KEY" && -n "$API_SECRET" ]] || fail "API key and secret are required for live runs"
 export -n API_KEY API_SECRET
+umask 077
 workdir=$(mktemp -d "${RUNNER_TEMP:-/tmp}/acli.XXXXXX")
-trap 'rm -rf -- "$workdir"' EXIT
+# Remove the SDK token cache first. A late writer must not fail a finished deploy.
+trap '
+  rm -rf -- "$workdir/cache" 2>/dev/null || true
+  rm -rf -- "$workdir" 2>/dev/null || true
+' EXIT
 export HOME="$workdir" XDG_CONFIG_HOME="$workdir/config" XDG_CACHE_HOME="$workdir/cache"
 acli=("$CLI_PATH")
 if [[ -z "$CLI_PATH" ]]; then
