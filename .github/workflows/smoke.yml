@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - build-action
+      - main
 permissions:
   contents: read
 jobs:
@@ -15,7 +16,7 @@ jobs:
         with:
           operation: switch
           target: example.dev
-          ref: branches/develop
+          ref: gha-build-develop
       - name: Dry-run deploy
         uses: ./
         with:
@@ -32,14 +33,19 @@ jobs:
       - name: Check rejection
         run: test '${{ steps.invalid.outcome }}' = failure
       - name: Prepare mock CLI
-        run: |-
-          printf '%s\n' '#!/bin/bash' 'printf "%s\n" "$@" >> "$RUNNER_TEMP/calls"' > "$RUNNER_TEMP/mock-acli"; chmod +x "$RUNNER_TEMP/mock-acli"
+        run: |
+          cat > "$RUNNER_TEMP/mock-acli" <<'MOCK'
+          #!/bin/bash
+          echo "$*" >> "$RUNNER_TEMP/calls"
+          if [[ "$1" == api:environments:code-switch && "$FAIL_SWITCH" == true ]]; then exit 1; fi
+          MOCK
+          chmod +x "$RUNNER_TEMP/mock-acli"
       - name: Mock switch
         uses: ./
         with:
           operation: switch
           target: example.dev
-          ref: branches/develop
+          ref: gha-build-develop
           dry-run: 'false'
           api-key: fake-key
           api-secret: fake-secret
@@ -54,6 +60,45 @@ jobs:
           api-key: fake-key
           api-secret: fake-secret
           cli-path: ${{ runner.temp }}/mock-acli
+      - name: Mock promotion
+        uses: ./
+        with:
+          operation: promote
+          source: example.dev
+          target: example.test
+          ref: gha-build-develop
+          dry-run: 'false'
+          api-key: fake-key
+          api-secret: fake-secret
+          cli-path: ${{ runner.temp }}/mock-acli
       - name: Verify mock calls
-        run: |-
-          printf '%s\n' auth:login --key=fake-key --secret=fake-secret --no-interaction api:environments:code-switch example.dev branches/develop --task-wait --no-interaction auth:login --key=fake-key --secret=fake-secret --no-interaction api:environments:code-deploy example.test example.dev --task-wait --no-interaction | diff -u - "$RUNNER_TEMP/calls"
+        run: |
+          diff -u - "$RUNNER_TEMP/calls" <<'EXPECTED'
+          auth:login --key=fake-key --secret=fake-secret --no-interaction
+          api:environments:code-switch example.dev gha-build-develop --task-wait --no-interaction
+          auth:login --key=fake-key --secret=fake-secret --no-interaction
+          api:environments:code-deploy example.test example.dev --task-wait --no-interaction
+          auth:login --key=fake-key --secret=fake-secret --no-interaction
+          api:environments:code-switch example.dev gha-build-develop --task-wait --no-interaction
+          api:environments:code-deploy example.test example.dev --task-wait --no-interaction
+          EXPECTED
+          : > "$RUNNER_TEMP/calls"
+      - name: Block promotion after a failed switch
+        id: blocked
+        continue-on-error: true
+        env:
+          FAIL_SWITCH: 'true'
+        uses: ./
+        with:
+          operation: promote
+          source: example.dev
+          target: example.test
+          ref: gha-build-develop
+          dry-run: 'false'
+          api-key: fake-key
+          api-secret: fake-secret
+          cli-path: ${{ runner.temp }}/mock-acli
+      - name: Check that only login and switch ran
+        run: |
+          test '${{ steps.blocked.outcome }}' = failure
+          cut -d ' ' -f1 "$RUNNER_TEMP/calls" | diff -u - <(printf '%s\n' auth:login api:environments:code-switch)

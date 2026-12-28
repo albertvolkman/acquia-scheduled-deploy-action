@@ -2,16 +2,16 @@ name: Acquia code deployment
 description: Switch or promote code using Acquia CLI.
 inputs:
   operation:
-    description: switch or deploy
+    description: switch, deploy or promote
     required: true
   target:
     description: Target Acquia environment ID
     required: true
   source:
-    description: Source environment ID for deploy
+    description: Source environment for deploy or promote
     required: false
   ref:
-    description: Git reference for switch
+    description: Git reference for switch or promote
     required: false
   api-key:
     description: Acquia API key for live runs
