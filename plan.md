@@ -70,10 +70,48 @@ ci succeeds. Dr. Finder already uses npm ci.
 The baseline passed 20 checks. Phase 1 passed 112 checks and actionlint.
 The first invalid-prefix assertion incorrectly expected success. The resolver
 rejected it and the corrected test requires failure and an empty output file.
- The shared push tests use local Git and a stub
+The shared push tests use local Git and a stub
 GitHub API. They cover moved branch tips, immutable tags, moved sources, retry,
 lost acknowledgements, races with late writers and forced cleanup failure after
 a successful push. Removal of the private key precedes scratch repo removal.
+
+The original and extracted resolvers returned identical outputs for 44 cases
+per site (220 comparisons), including both manual dispatch and push with the
+default and cutover prefixes. The first party scanner matches exact excluded
+paths. A similarly named custom directory remains in scope.
+
+### Artifact proof
+
+Clean checkouts in a disposable directory ran the original build and verifier at
+each recorded SHA. Composer ran through an isolated Lando PHP 8.3 appserver.
+I compared sorted sets from the original sed commands with the shared COE matcher
+on every real theme library, before applying skip entries. The old-minus-new
+set was empty for each file. Numbers are old/new distinct declared paths.
+
+| Export | Libraries by theme | Clean and restored | Mutations |
+|---|---|---|---|
+| advocacy-sites | end_overdose 20/20, managed_care 15/15, scope_of_practice 17/17 | pass | rejected 6/6 |
+| code-of-ethics | ama_joe_theme 38/38, amacoe 7/7 | pass | rejected 6/6 |
+| dr-finder | ama_dr_finder 9/9 | pass | rejected 6/6 |
+| healthscience | fip 14/14 | pass | rejected 6/6 |
+| ps2-sites | acph 1/1, icph 2/2, ps2sites 6/6 | pass | rejected 6/6 |
+
+Each export lost a declared CSS or JS file, had its settings edited, received
+a synthetic classic GitHub token and a nested .git, lost a required executable
+bit and got a wrong symlink target. I checked the specific diagnostic, restored
+the file and required success again. Advocacy, Healthscience and PS2 also rejected
+edits to their copied sites.php and their first site's settings. COE tracks its
+settings directly. Its Git comparison caught the edit. Dr. Finder uses the real
+theme links and also rejected an edited robots suffix. The four copy-based sites
+used a temporary declared link pointing to docroot for the broken-link case.
+Dr. Finder declares the installed Drush proxy to exercise the executable check.
+Use a trusted checkout at both verification passes. The local hook receives the
+artifact path and SHA as arguments and runs from the checkout.
+
+The shared verifier passed 183 offline checks including the earlier phases.
+Actionlint passed on the shared workflow. The installed linter flags the five
+existing concurrency queue settings in the example consumer workflows. Their
+queue settings are preserved.
 
 ## Migration checklist
 

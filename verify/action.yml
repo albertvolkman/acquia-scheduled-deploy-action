@@ -1,0 +1,14 @@
+name: Verify Acquia artifact
+description: Compare the built tree to the source commit and the site's artifact manifest.
+inputs:
+  tree:
+    description: Path to the built tree
+    default: '.'
+runs:
+  using: composite
+  steps:
+    - name: Verify Acquia artifact
+      shell: bash
+      env:
+        TREE: ${{ inputs.tree }}
+      run: bash "$GITHUB_ACTION_PATH/verify.sh" "$TREE" "$GITHUB_SHA"
