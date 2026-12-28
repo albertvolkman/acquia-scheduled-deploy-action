@@ -1,0 +1,14 @@
+name: Build Acquia artifact
+description: Install dependencies, apply site files and compile the site themes.
+inputs:
+  composer-flags:
+    description: Space-separated Composer install options
+    default: '--no-interaction'
+runs:
+  using: composite
+  steps:
+    - name: Build Acquia artifact
+      shell: bash
+      env:
+        COMPOSER_FLAGS: ${{ inputs.composer-flags }}
+      run: bash "$GITHUB_ACTION_PATH/build.sh"

@@ -113,6 +113,79 @@ Actionlint passed on the shared workflow. The installed linter flags the five
 existing concurrency queue settings in the example consumer workflows. Their
 queue settings are preserved.
 
+### Full builds and Git tree parity
+
+For each ref I compared two independent clean exports at the same commit, at
+the same absolute working path. I ran the site's original ci-build-artifact on
+one and the shared build on the other. A Composer launcher passed the install
+arguments to Lando's isolated PHP 8.3 appserver. Theme tools ran on the host
+using the same Node version in each pair. The shared builds used the manifest
+and theme hook below. I removed only the injected migration files before the
+tree comparison, retaining all the original tracked scripts on both sides.
+This measures builder parity on the same source, excluding future migration
+edits. The original verifier accepted both builds. The shared verifier also
+passed on each old and new tree.
+
+I used a fresh scratch Git directory for each tree and the same Git settings
+as push. From each export the comparison was:
+
+```bash
+scratch=$(mktemp -d)
+git init --quiet --bare "$scratch"
+git --git-dir="$scratch" config core.bare false
+g() {
+  git --git-dir="$scratch" --work-tree="$PWD" \
+    -c core.excludesFile=/dev/null -c core.autocrlf=false -c core.fileMode=true -c core.symlinks=true \
+    -c gc.auto=0 -c maintenance.auto=false "$@"
+}
+g add -A -f .
+g write-tree
+g ls-files -s -z > "$scratch/entries"
+```
+
+| Consumer | Original tree | Shared tree | Changed paths |
+|---|---|---|---:|
+| advocacy-sites | `016d0ad1ffdbe0fbaa95339f09e7f6e51c847e15` | `016d0ad1ffdbe0fbaa95339f09e7f6e51c847e15` | 0 |
+| code-of-ethics | `d1b6ecef6b14e3cbe5b8159f60c0c4c530bb7431` | `b58731c630b0de7919c056b6890db9af81195561` | 9 |
+| dr-finder | `f3c2622e4efdd2b9a3e6ee6ea8c1fc88d888468f` | `f3c2622e4efdd2b9a3e6ee6ea8c1fc88d888468f` | 0 |
+| healthscience | `47009281c9c34bb183ec27586e1688a694865031` | `47009281c9c34bb183ec27586e1688a694865031` | 0 |
+| ps2-sites | `4298dbbd67c86225d6ee6a978639806f786ce311` | `4298dbbd67c86225d6ee6a978639806f786ce311` | 0 |
+
+I compared the complete path, mode and object tuples. No path was excluded
+from these IDs to hide generated output. The following list covers all drift.
+
+**code-of-ethics**
+
+- `docroot/themes/custom/ama_joe_theme/js/app.js` — Two adjacent jPlayer and Popcorn adapter blocks swapped in the Gulp concatenation. Swapping them reproduced the entire body. The inline map has the same 61 source names and contents with reordered mappings.
+- `docroot/themes/custom/ama_joe_theme/js/app.min.js` — The minified jPlayer and Popcorn adapter blocks exchanged order. Swapping those exact blocks with their separator reproduces the other file.
+- `docroot/themes/custom/ama_joe_theme/styleguide/public/assets/js/app.js` — Two adjacent jPlayer and Popcorn adapter blocks swapped in the Gulp concatenation. Swapping them reproduced the entire body. The inline map has the same 61 source names and contents with reordered mappings.
+- `docroot/themes/custom/ama_joe_theme/styleguide/public/assets/js/app.min.js` — The minified jPlayer and Popcorn adapter blocks exchanged order. Swapping those exact blocks with their separator reproduces the other file.
+- `docroot/themes/custom/amacoe/css/styles.min.css` — The circles Sass mixin calls random(). Only stroke-dasharray numbers changed. Substituting that property alone made the files identical.
+- `docroot/themes/custom/amacoe/css/styles.min.css.map` — The circles Sass mixin calls random(). Only stroke-dasharray numbers changed. Substituting that property alone made the files identical.
+- `docroot/themes/custom/amacoe/styleguide/public/assets/css/styles.min.css` — The circles Sass mixin calls random(). Only stroke-dasharray numbers changed. Substituting that property alone made the files identical.
+- `docroot/themes/custom/amacoe/styleguide/public/assets/css/styles.min.css.map` — The circles Sass mixin calls random(). Only stroke-dasharray numbers changed. Substituting that property alone made the files identical.
+- `vendor/composer/include_paths.php` — Composer emitted the PEAR include entries in a different order. Sorting the lines gives an exact byte match.
+
+COE uses the original site Gulp commands in both runs. Check audio playback in
+staging before cutover because JavaScript evaluation order can matter. No
+browser or Acquia connection was used for these comparisons.
+
+### Validation record
+
+Each implementation batch ran scripts/test and actionlint on the shared workflow.
+The phase counts were 112, 183 and 190 passing, with no failures at commit.
+The first Lando probe ran before tool installation finished. The original
+scratch launcher also shadowed Composer on the appserver. Re-running all five
+clean installs using Lando's absolute Composer executable resolved both issues.
+A serial check also looked for Dr. Finder after a parallel worker had
+already moved its clean clone. That duplicate stopped at the preflight check.
+The completed parallel build and both its verification runs supplied its ID.
+All five proposed deploy patches passed git apply --check at their recorded
+refs. Each workflow references one resolve, one build, two verify and one push.
+The input and resolve output names match the action metadata. Actionlint passed
+on the five proposed workflows with only the inherited queue diagnostic filtered.
+GitHub documents [queue max](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idconcurrency).
+
 ## Migration checklist
 
 Use a full reviewed commit in place of `SHARED_SHA`. These are proposed patches.

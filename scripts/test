@@ -103,10 +103,8 @@ PATH="$work:$PATH" BLOCK_CLEANUP=true run promote
 check "cleanup failure preserves a successful promotion" "$?/$(cat "$work/calls")" "0/$switch
 $deploy"
 home=$(cat "$work/home")
-test -f "$home/locked/file"
-check "the locked file survived cleanup" "$?" 0
-test ! -e "$home/cache/acquia-php-sdk-v2/token"
-check "the token cache was removed" "$?" 0
+check "the locked file survived cleanup" "$(test -f "$home/locked/file" && echo yes)" yes
+check "the token cache was removed" "$(test -e "$home/cache/acquia-php-sdk-v2/token" && echo present)" ""
 PATH="$work:$PATH" BLOCK_CLEANUP=true FAIL_DEPLOY=true run promote
 check "cleanup failure preserves a failed deployment" "$?" 23
 
@@ -469,7 +467,7 @@ for f in css icons fonts images js twig; do
   rm "$t/$f"; rejects "theme $f link missing" "ama_dr_finder/$f\$"
   rm "$t/$f"; mkdir "$t/$f"; rejects "theme $f as a real directory" "ama_dr_finder/$f\$"
   rm "$t/$f"; ln -s "/etc" "$t/$f"; rejects "theme $f link leaving the theme" "ama_dr_finder/$f\$"
-  rm -rf "$a/$f"; rejects "theme $f link dangling" "ama_dr_finder/$f\$"
+  rm -rf "${a:?}/$f"; rejects "theme $f link dangling" "ama_dr_finder/$f\$"
 done
 rm "$a/css/styles.css"; rejects "CSS missing while JS built" "css/styles.css"
 : > "$a/js/a.js"; rejects "empty built JS" "js/a.js"
@@ -497,6 +495,48 @@ mkdir -p "$t/styleguide/node_modules/pkg"; echo "$pat" > "$t/styleguide/node_mod
 mkdir -p "$work/built/docroot/modules/custom/core"; echo "$pat" > "$work/built/docroot/modules/custom/core/creds"; rejects "token in a first-party dir named core" "GitHub token"
 mkdir -p "$work/built/docroot/modules/custom/node_modules"; echo "$pat" > "$work/built/docroot/modules/custom/node_modules/creds"; rejects "token in a first-party dir named node_modules" "GitHub token"
 mkdir -p "$work/built/docroot/libraries/private"; echo '{}' > "$work/built/docroot/libraries/private/auth.json"; rejects "nested auth.json" "auth.json"
+
+# --- build
+site="$work/build"
+mkdir -p "$site/.github" "$site/scripts" "$site/.git"
+cat > "$work/bin/composer" <<'STUB'
+#!/usr/bin/env bash
+echo "$COMPOSER_EXIT_ON_PATCH_FAILURE/$COMPOSER_AUTH/$*" > composer-call
+[ "${FAIL_INSTALL:-}" != true ] || exit 17
+mkdir -p vendor/tool/.git
+echo executable > vendor/tool/run
+chmod -x vendor/tool/run
+STUB
+chmod +x "$work/bin/composer"
+cat > "$site/.github/acquia-artifact.sh" <<'SITE'
+[[ -z "${COMPOSER_AUTH+x}" ]]
+copies=(sites/default/settings.php=defaults.php)
+executables=(vendor/tool/run)
+SITE
+cat > "$site/scripts/ci-build-themes" <<'SITE'
+#!/usr/bin/env bash
+set -eu
+test -z "${COMPOSER_AUTH+x}"
+cmp defaults.php sites/default/settings.php
+test -x vendor/tool/run
+echo built > themes
+test "${FAIL_THEME:-}" != true
+SITE
+chmod +x "$site/scripts/ci-build-themes"
+echo good > "$site/defaults.php"
+build() { (cd "$site" && COMPOSER_AUTH=fixture "$here/../build/build.sh") >"$work/out" 2>&1; }
+build
+check "themes see copies and mode but no Composer credentials" "$?/$(cat "$site/themes")" 0/built
+check "Composer always stops on a failed patch" "$(cat "$site/composer-call")" "1/fixture/install --no-interaction"
+check "nested repositories are stripped" "$(test -e "$site/vendor/tool/.git" && echo present)" ""
+check "the checkout survives" "$(test -d "$site/.git" && echo kept)" kept
+COMPOSER_FLAGS="--optimize-autoloader --no-interaction --prefer-dist" build
+check "custom install options" "$?/$(cat "$site/composer-call")" "0/1/fixture/install --optimize-autoloader --no-interaction --prefer-dist"
+rm "$site/themes"
+FAIL_INSTALL=true build
+check "a failed install stops before themes" "$?/$(test -e "$site/themes" && echo built)" 17/
+FAIL_THEME=true build
+check "a failed site build fails the job" "$?" 1
 
 echo "$passed passed, $failed failed"
 [ "$failed" -eq 0 ]

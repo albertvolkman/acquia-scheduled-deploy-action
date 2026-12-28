@@ -1,4 +1,28 @@
-# Acquia scheduled deploy action
+# Acquia deployment actions
+
+## Build and publish
+
+A site pins each step as `OWNER/acquia-scheduled-deploy-action/NAME@FULL_SHA`.
+The [migration plan](plan.md) contains the five site patches, manifests, theme
+scripts, local checks and proof. Jobs run on Linux with Bash and Git.
+
+| Action | Contract |
+| --- | --- |
+| `resolve` | Set `release-branches` (space separated), `release-tag-regex` and `artifact-prefix`. Use its four outputs for the build condition, protected environment and serialized push target. |
+| `build` | Set up PHP, Composer, Node and any site-specific tools first. Supply `composer-flags` as space-separated arguments and scope `COMPOSER_AUTH` to this step. The site owns executable `scripts/ci-build-themes`. |
+| `verify` | Check out the same source SHA and run once after build and once after unpacking with `tree` set to the unpacked directory. Keep the manifest and optional Bash hook in the site checkout. |
+| `push` | Pass `tree`, `kind`, `target`, `git-url`, `known-hosts` and the environment secret `ssh-key`. Grant contents read for the source check. The runner needs gh, jq and OpenSSH. |
+
+The build and verification steps source `.github/acquia-artifact.sh` from the site.
+Use Bash arrays of relative paths. Write copies as `destination=source` and links
+as `link=literal-relative-target`. Both build and verify read `copies` and
+`executables`. The verifier checks `required_files`, `htaccess_markers`, `links`
+and `libraries`, skips exact theme asset paths in `asset_skip`, and prunes exact
+third-party directories in `prune_extra`. Omitted arrays are empty. Put other
+checks in `scripts/verify-artifact.local`, which receives the tree path and SHA.
+Keep trusted host pins and the deploy key outside the artifact.
+
+## Scheduled promotion
 
 Use one scheduled job to switch development to a Git branch, wait for Acquia to finish, and promote development to staging. If the switch fails, the action exits before promotion.
 
@@ -50,4 +74,4 @@ Each command waits for the Acquia task. A failed deployment leaves the successfu
 
 The SDK caches a bearer token in the temporary home. Cleanup is best effort. Use an ephemeral runner because a failed removal can leave the token accessible to the runner account.
 
-Run `scripts/test` locally with Bash and a mock CLI. The smoke workflow runs the same offline checks and a composite dry run. A live Acquia pilot is still pending.
+Run `scripts/test` locally with Bash, Git and jq. It uses a mock CLI, a stub GitHub API and local Git remotes. The smoke workflow runs the same offline checks and a composite dry run. A live Acquia pilot is still pending.
