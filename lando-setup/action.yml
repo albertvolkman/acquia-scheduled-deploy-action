@@ -1,0 +1,135 @@
+name: Set up Lando for snapshot tests
+description: Start the caller's Lando app with cached build dependencies on a hosted Ubuntu runner.
+inputs:
+  acquia-api-env-uuid:
+    description: Acquia environment used by the caller's configuration generator
+    required: true
+  acquia-api2-key:
+    description: Acquia API key
+    required: true
+  acquia-api2-secret:
+    description: Acquia API secret
+    required: true
+  acquia-repo:
+    description: Acquia repository used by the caller's configuration generator
+    required: true
+  github-token:
+    description: Read token for Composer dependencies
+    required: true
+  save-image-cache:
+    description: Save service images on a miss
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - name: Free runner disk space and install prerequisites
+      shell: bash
+      run: |
+        df -h /
+        sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+        df -h /
+        sudo apt-get -y update
+        sudo apt-get -y install cgroup-tools curl
+
+    - id: images
+      uses: actions/cache/restore@v6
+      with:
+        key: docker-images-zst-${{ hashFiles('.lando.yml') }}
+        path: /tmp/docker-images.tar.zst
+    - name: Load service images
+      if: steps.images.outputs.cache-hit == 'true'
+      shell: bash
+      run: zstd -dc /tmp/docker-images.tar.zst | docker load
+
+    - id: binary
+      uses: actions/cache/restore@v6
+      with:
+        key: lando-binary-v3.26.7-orchestrator
+        path: |
+          /tmp/lando-bin/lando
+          ~/.lando/bin
+    - name: Install verified Lando binary
+      shell: bash
+      run: |
+        bash "$GITHUB_ACTION_PATH/install.sh" /tmp/lando-bin/lando
+        echo /tmp/lando-bin >> "$GITHUB_PATH"
+
+    - id: composer-key
+      shell: bash
+      run: |
+        paths=(composer.lock)
+        if [[ -d patches ]]; then paths+=(patches); fi
+        digest=$(find "${paths[@]}" -type f -print0 | sort -z | xargs -0 cat | sha256sum | cut -d' ' -f1)
+        echo "key=composer-v2-$digest" >> "$GITHUB_OUTPUT"
+    - id: composer
+      uses: actions/cache/restore@v6
+      with:
+        key: ${{ steps.composer-key.outputs.key }}
+        path: |
+          vendor
+          docroot/core
+          docroot/libraries
+          docroot/modules/contrib
+          docroot/themes/contrib
+          docroot/profiles/contrib
+          drush/contrib
+
+    - name: Generate site configuration
+      shell: bash
+      env:
+        ACQUIA_API_ENV_UUID: ${{ inputs.acquia-api-env-uuid }}
+        ACQUIA_API2_KEY: ${{ inputs.acquia-api2-key }}
+        ACQUIA_API2_SECRET: ${{ inputs.acquia-api2-secret }}
+        ACQUIA_REPO: ${{ inputs.acquia-repo }}
+        GITHUB_OAUTH_TOKEN: ${{ inputs.github-token }}
+      run: |
+        config=$(mktemp .lando.local.XXXXXXXX)
+        trap 'rm -f -- "$config"' EXIT
+        scripts/generate-lando-local > "$config"
+        mv -fT -- "$config" .lando.local.yml
+
+    - name: Start Lando
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/start.sh"
+    - name: Configure Composer
+      shell: bash
+      env:
+        GITHUB_OAUTH_TOKEN: ${{ inputs.github-token }}
+      run: |
+        lando composer config -g github-oauth.github.com "$GITHUB_OAUTH_TOKEN"
+        lando composer config discard-changes true
+
+    - uses: actions/cache/save@v6
+      if: steps.composer.outputs.cache-hit != 'true'
+      continue-on-error: true
+      with:
+        key: ${{ steps.composer-key.outputs.key }}
+        path: |
+          vendor
+          docroot/core
+          docroot/libraries
+          docroot/modules/contrib
+          docroot/themes/contrib
+          docroot/profiles/contrib
+          drush/contrib
+    - uses: actions/cache/save@v6
+      if: steps.binary.outputs.cache-hit != 'true'
+      continue-on-error: true
+      with:
+        key: lando-binary-v3.26.7-orchestrator
+        path: |
+          /tmp/lando-bin/lando
+          ~/.lando/bin
+
+    - name: Archive service images
+      if: inputs.save-image-cache == 'true' && steps.images.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        mapfile -t images < <(docker ps -a --format '{{.Image}}' | sort -u)
+        docker save "${images[@]}" | zstd -T0 -3 -f -o /tmp/docker-images.tar.zst
+    - uses: actions/cache/save@v6
+      if: inputs.save-image-cache == 'true' && steps.images.outputs.cache-hit != 'true'
+      with:
+        key: docker-images-zst-${{ hashFiles('.lando.yml') }}
+        path: /tmp/docker-images.tar.zst

@@ -28,10 +28,11 @@ jobs:
     permissions:
       contents: read
       actions: write
-    uses: albertvolkman/acquia-scheduled-deploy-action/.github/workflows/behat-sharded.yml@v1.1.0
+    uses: albertvolkman/acquia-scheduled-deploy-action/.github/workflows/behat-sharded.yml@v1.2.0
     with:
       profile: ama-one
       shard-count: 4
+      db-sync-site: one
     secrets:
       ACQUIA_API_ENV_UUID: ${{ secrets.ACQUIA_API_ENV_UUID }}
       ACQUIA_API2_KEY: ${{ secrets.ACQUIA_API2_KEY }}
@@ -47,20 +48,22 @@ before checkout or cache lookup.
 
 ## Site-owned setup
 
-Keep AMA's existing `.github/actions/lando-setup/action.yml` in the caller.
-The workflow checks out the caller before invoking it. That action supplies
-the runner disk cleanup, Docker and Compose caches, Composer lock/patch
-cache, CA setup, generated Lando settings and startup retries.
-Keep `.behat.artifact.yml`, the ChromeDriver service and the existing Drupal
-sync, fingerprint, export, restore and delta scripts in AMA.
+The shared `lando-setup` action prepares the runner, verifies Lando 3.26.7,
+restores the Docker, orchestrator and Composer caches, installs the CA and
+retries startup until the app's build lock exists. The sharded workflow keeps
+AMA's Lando version and cache keys so existing snapshots can use the same MySQL
+image. Keep `.lando.yml`, executable `scripts/generate-lando-local`,
+`.behat.artifact.yml`, ChromeDriver and the Drupal database scripts in AMA.
 
-Extract the base preparation commands from the old CI workflow into executable
-`scripts/ci-db-build`:
+With `db-sync-site: one`, the workflow prints MySQL settings (best effort) and
+runs `scripts/ci-db-sync -a one` with a 50-minute timeout. Content import and
+export share the remainder of the 60-minute job. Put only the content import
+in executable `scripts/ci-db-build`. Callers that already sync inside this
+hook can omit `db-sync-site` to run the combined hook once.
 
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
-scripts/ci-db-sync -a one
 lando drush --uri=ama-assn.org en ama_migration -y
 lando drush --uri=ama-assn.org migrate-import -y --execute-dependencies --group=ama_one_test
 ```
@@ -80,9 +83,11 @@ The shared runner invokes `lando behat` with the selected profile and the exact
 feature paths assigned to its shard. Only the initial attempt writes JUnit.
 Failed scenarios may run twice more with `--rerun`, always within that shard.
 A third failure fails the job. Available JUnit files feed the next push even
-when a shard fails.
+when a shard fails. The timing job prints the ten slowest measured features
+and caches the full timing list.
 
-Once the caller passes, retire AMA's `.github/actions/behat-shard`,
+Once the caller passes, retire AMA's `.github/actions/lando-setup`,
+`.github/actions/behat-shard`,
 `scripts/plan-behat-shards.sh`, `scripts/aggregate-behat-timings` and
 `scripts/ci-prune-db-cache` after checking their remaining callers.
 

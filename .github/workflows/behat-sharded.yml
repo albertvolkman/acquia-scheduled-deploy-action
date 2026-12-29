@@ -7,6 +7,10 @@ on:
         description: Maximum number of parallel feature shards
         type: number
         default: 4
+      db-sync-site:
+        description: Site argument for ci-db-sync. When set, ci-db-build only imports test content.
+        type: string
+        default: ''
       profile:
         description: Behat profile in .behat.artifact.yml
         type: string
@@ -53,7 +57,7 @@ jobs:
           key: behat-timings-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: behat-timings-
       - id: shards
-        uses: albertvolkman/acquia-scheduled-deploy-action/behat-shards@v1.1.0
+        uses: albertvolkman/acquia-scheduled-deploy-action/behat-shards@v1.2.0
         with:
           operation: plan
           shard-count: ${{ inputs.shard-count }}
@@ -104,7 +108,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: ./.github/actions/lando-setup
+      - uses: albertvolkman/acquia-scheduled-deploy-action/lando-setup@v1.2.0
         with:
           acquia-api-env-uuid: ${{ secrets.ACQUIA_API_ENV_UUID }}
           acquia-api2-key: ${{ secrets.ACQUIA_API2_KEY }}
@@ -112,8 +116,16 @@ jobs:
           acquia-repo: ${{ secrets.ACQUIA_REPO }}
           github-token: ${{ github.token }}
           save-image-cache: 'true'
-      - name: Build base database and import test content
+      - name: Show MySQL settings
+        continue-on-error: true
+        run: lando mysql -h database -e "SHOW VARIABLES WHERE Variable_name IN ('log_bin', 'innodb_flush_log_at_trx_commit', 'innodb_doublewrite', 'innodb_buffer_pool_size', 'innodb_redo_log_capacity')"
+      - name: Sync database
+        if: inputs.db-sync-site != ''
         timeout-minutes: 50
+        env:
+          DB_SYNC_SITE: ${{ inputs.db-sync-site }}
+        run: scripts/ci-db-sync -a "$DB_SYNC_SITE"
+      - name: Prepare base database and import test content
         run: scripts/ci-db-build
       - name: Export database, files and migration fingerprint
         run: |
@@ -161,7 +173,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: ./.github/actions/lando-setup
+      - uses: albertvolkman/acquia-scheduled-deploy-action/lando-setup@v1.2.0
         with:
           acquia-api-env-uuid: ${{ secrets.ACQUIA_API_ENV_UUID }}
           acquia-api2-key: ${{ secrets.ACQUIA_API2_KEY }}
@@ -193,7 +205,7 @@ jobs:
       - if: needs.plan.outputs.source == 'cache'
         run: scripts/ci-db-delta
       - run: scripts/ci-behat-build-themes
-      - uses: albertvolkman/acquia-scheduled-deploy-action/behat-shards@v1.1.0
+      - uses: albertvolkman/acquia-scheduled-deploy-action/behat-shards@v1.2.0
         with:
           operation: run
           profile: ${{ inputs.profile }}
@@ -223,7 +235,7 @@ jobs:
           pattern: behat-junit-*
           path: artifacts/junit-all
       - id: aggregate
-        uses: albertvolkman/acquia-scheduled-deploy-action/behat-shards@v1.1.0
+        uses: albertvolkman/acquia-scheduled-deploy-action/behat-shards@v1.2.0
         with:
           operation: timings
       - uses: actions/cache/save@v6

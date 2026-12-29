@@ -94,6 +94,10 @@ def aggregate():
                 durations[path] = max(seconds, durations.get(path, 0))
     TIMINGS.parent.mkdir(exist_ok=True)
     TIMINGS.write_text("".join(f"{durations[p]} {p}\n" for p in sorted(durations)))
+    if durations:
+        print("Slowest measured Behat features (seconds):")
+        for path in sorted(durations, key=lambda p: (-durations[p], p))[:10]:
+            print(f"{durations[path]:.2f}  {path}")
     return len(durations)
 
 

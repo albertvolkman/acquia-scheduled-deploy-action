@@ -78,6 +78,64 @@ class BehatShards(unittest.TestCase):
         self.assertEqual(self.outputs()["features"], "1")
         self.assertEqual((self.dir / "artifacts/behat-timings.tsv").read_text(), f"4.0 {a}\n")
 
+    def test_slowest_ten(self):
+        reports = self.dir / "artifacts/junit-all"
+        reports.mkdir()
+        suites = []
+        for i in range(12):
+            name = f"feature-{i:02d}"
+            self.feature(name, "")
+            suites.append(f'<testsuite name="{name}" time="{i + 1}" />')
+        (reports / "shard.xml").write_text("<testsuites>" + "".join(suites) + "</testsuites>")
+        result = self.tool("timings")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines()[1:], [
+            f"{i + 1:.2f}  features/feature-{i:02d}.feature" for i in range(11, 1, -1)
+        ])
+        self.assertEqual(self.outputs()["features"], "12")
+        self.assertEqual(len((self.dir / "artifacts/behat-timings.tsv").read_text().splitlines()), 12)
+
+    def test_database_sync_budget(self):
+        build = self.jobs["build-db"]
+        steps = build["steps"]
+        mysql = next(step for step in steps if "lando mysql" in step.get("run", ""))
+        sync = next(step for step in steps if "DB_SYNC_SITE" in step.get("env", {}))
+        content = next(step for step in steps if step.get("run") == "scripts/ci-db-build")
+        self.assertLess(steps.index(mysql), steps.index(sync))
+        self.assertLess(steps.index(sync), steps.index(content))
+        self.assertTrue(mysql["continue-on-error"])
+        self.assertEqual(build["timeout-minutes"], 60)
+        self.assertEqual(sync["timeout-minutes"], 50)
+        self.assertEqual(sync["if"], "inputs.db-sync-site != ''")
+        self.assertNotIn("timeout-minutes", content)
+
+    def test_lando_requires_build_lock(self):
+        (self.dir / ".lando.yml").write_text("name: fixture-site\n")
+        cache = self.dir / ".lando/cache"
+        cache.mkdir(parents=True)
+        (cache / "other.build.lock").touch()
+        for name, body in {
+            "sudo": "exit 0",
+            "docker": 'echo "$PWD/compose"',
+            "sleep": "exit 0",
+            "lando": '''echo "$1" >> calls
+if [ "$1" = start ] && [ "$(grep -c start calls)" = "$READY_ON" ]; then
+  touch .lando/cache/fixture-site.build.lock
+fi''',
+        }.items():
+            stub = self.dir / name
+            stub.write_text("#!/bin/sh\n" + body + "\n")
+            stub.chmod(0o755)
+        (self.dir / "compose").touch()
+        for attempt, success in ((4, False), (2, True)):
+            calls = self.dir / "calls"
+            calls.unlink(missing_ok=True)
+            result = self.run_command(["bash", str(ROOT / "lando-setup/start.sh")],
+                                      HOME=str(self.dir), GITHUB_ENV=str(self.output), READY_ON=str(attempt))
+            self.assertEqual(result.returncode == 0, success, result.stderr)
+            self.assertEqual(calls.read_text().splitlines(), ["setup"] + ["start"] * min(attempt, 3))
+            self.assertTrue((self.dir / "compose").samefile(self.outputs()["LANDO_ORCHESTRATOR_BIN"]))
+
     def test_runner(self):
         feature = self.feature("one file; literal", "")
         calls = self.dir / "calls"
