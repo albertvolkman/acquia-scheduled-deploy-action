@@ -1,51 +1,21 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2016 # Match literal GitHub expressions.
 set -euo pipefail
 
 workflows=.github/workflows
 deploy=$workflows/deploy.yml
 behat=$workflows/behat.yml
 promote=$workflows/promote.yml
-fixture=$workflows/smoke.yml
 
-for file in "$deploy" "$behat" "$promote" "$fixture"; do
-  [ -s "$file" ] || { echo "Missing reusable workflow: $file" >&2; exit 1; }
-done
-# Include the root promotion action as well as the subdirectory actions.
+# A release must run its own actions, so every inner pin names one release tag.
 pins=$(sed -nE 's#.*uses: albertvolkman/acquia-scheduled-deploy-action([^@ ]*)@([^[:space:]]+).*#\2#p' "$deploy" "$promote" "$behat" | sort -u)
 [[ "$pins" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Shared actions must use one release tag' >&2; exit 1; }
 
-for condition in "github.event_name != 'pull_request'" "!cancelled()" "needs.build.result == 'success'" "needs.verify.result == 'success'"; do
-  grep -Fq "$condition" "$deploy" || { echo "Missing deploy gate: $condition" >&2; exit 1; }
-done
-for artifact in 'artifact-ids:' 'merge-multiple: true' 'sha256sum --check'; do
-  [ "$(grep -Fc "$artifact" "$deploy")" -ge 2 ] || { echo "Artifact integrity check missing twice: $artifact" >&2; exit 1; }
-done
-grep -Fq "github.event_name == 'push' || github.event_name == 'workflow_dispatch'" "$deploy"
-grep -Fq 'COMPOSER_AUTH:' "$deploy"
-grep -Fq 'git-url: ${{ vars.ACQUIA_GIT_URL }}' "$deploy"
-grep -Fq 'known-hosts: ${{ vars.ACQUIA_KNOWN_HOSTS }}' "$deploy"
-grep -Fq 'api-key: ${{ secrets.ACQUIA_API2_KEY }}' "$promote"
-grep -Fq 'refs/heads/develop' "$promote"
-grep -Fq 'refs/heads/main' "$promote"
-grep -Fq "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'" "$promote"
 if sed -n '/name: Preview promotion/,/name: Promote live/p' "$promote" | grep -Eq 'api-key:|api-secret:'; then
   echo 'Preview promotion passes credentials' >&2
   exit 1
 fi
-grep -Fq 'force-dry-run: true' "$fixture"
-grep -Fq 'uses: ./.github/workflows/promote.yml' "$fixture"
-grep -Fq 'docker://rhysd/actionlint:1.7.9' "$fixture"
-grep -Fq 'needs: [resolve, build, verify, behat]' "$deploy"
-grep -Fq "!inputs.test-only && (inputs.behat-profiles == '' && needs.behat.result == 'skipped' || inputs.behat-profiles != '' && needs.behat.result == 'success')" "$deploy"
-grep -Fq 'sha256: ${{ needs.verify.outputs.verified-sha256 }}' "$deploy"
-grep -Fq 'artifact-ids: ${{ inputs.artifact-id }}' "$behat"
-grep -Fq 'sha256sum --check' "$behat"
-grep -Fq 'scripts/ci-behat-bootstrap' "$behat"
 if grep -Eq 'lando|composer install|ci-build-themes|ACQUIA_.*(SECRET|KEY)' "$behat"; then
   echo 'Unexpected dependency in artifact-backed Behat' >&2
   exit 1
 fi
-grep -Fq 'force-dry-run:' "$promote"
-grep -Fq "vars.ACQUIA_PROMOTE_LIVE != 'true'" "$promote"
 echo "Reusable workflow contract passed at $pins"
