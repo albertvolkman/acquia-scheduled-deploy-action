@@ -16,10 +16,14 @@ jobs:
         with:
           persist-credentials: false
       - name: Install Lando
-        uses: lando/setup-lando@v3.7.5
-        with:
-          lando-version: 3.26.9
-          auto-setup: lando setup --skip-install-ca --yes
+        working-directory: ${{ runner.temp }}
+        run: |
+          mkdir lando-bin
+          cd lando-bin
+          curl -fsSL --retry 3 -o lando https://github.com/lando/core/releases/download/v3.26.9/lando-linux-x64-v3.26.9
+          echo '7a868b71efffb1f8ecc5cc3377bcbeea9926618a082c5138ba19803b9bba5011  lando' | sha256sum --check
+          chmod +x lando
+          echo "$PWD" >> "$GITHUB_PATH"
       - name: Configure and start Lando
         run: |
           cp .github/ci/lando.yml .lando.yml
