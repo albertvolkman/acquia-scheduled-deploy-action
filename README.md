@@ -2,7 +2,7 @@
 
 ## Build and publish
 
-A site pins each step as `OWNER/acquia-scheduled-deploy-action/NAME@v2.0.1`. Release tags cannot move or be deleted, and each release commit pins its own actions to that same tag.
+A site pins each step as `OWNER/acquia-scheduled-deploy-action/NAME@v2.1.0` after the release is tagged. Each release commit pins its deployment actions to its immutable release tag. Before tagging, run `GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v2.1.0 scripts/test-workflows` for the intended version. The tag push runs the same check and the reusable promotion fixture.
 The [migration plan](plan.md) contains the five site patches, manifests, theme
 scripts, local checks and proof. Jobs run on Linux with Bash and Git.
 
@@ -38,27 +38,15 @@ on:
   workflow_dispatch:
 
 permissions: {}
-concurrency:
-  group: acquia-promote
-  cancel-in-progress: false
 
 jobs:
   promote:
-    runs-on: ubuntu-24.04
-    environment: acquia-promote
-    steps:
-      - uses: albertvolkman/acquia-scheduled-deploy-action@v2.0.1
-        with:
-          operation: promote
-          source: ${{ vars.ACQUIA_DEV_ENV_ID }}
-          target: ${{ vars.ACQUIA_TEST_ENV_ID }}
-          ref: ${{ vars.ARTIFACT_PREFIX || 'gha-build-' }}develop
-          dry-run: ${{ vars.ACQUIA_PROMOTE_LIVE != 'true' }}
-          api-key: ${{ secrets.ACQUIA_API2_KEY }}
-          api-secret: ${{ secrets.ACQUIA_API2_SECRET }}
+    uses: albertvolkman/acquia-scheduled-deploy-action/.github/workflows/promote.yml@v2.1.0
+    with:
+      ref: ${{ vars.ARTIFACT_PREFIX || 'gha-build-' }}develop
 ```
 
-Configure the two environment IDs as GitHub environment variables. A dry run validates inputs and prints the planned operations without contacting Acquia. Confirm the branch exists and the environment IDs are correct before setting the two environment secrets and `ACQUIA_PROMOTE_LIVE=true`. Use the Acquia API credentials for the application. The Git push key belongs to the upstream build job.
+For a custom artifact prefix, set `ARTIFACT_PREFIX` as a repository or organization variable so the caller can resolve the ref. In the site's `acquia-promote` environment, set `ACQUIA_DEV_ENV_ID` and `ACQUIA_TEST_ENV_ID`. Confirm the branch and environment IDs in a dry run, then set the environment secrets `ACQUIA_API2_KEY` and `ACQUIA_API2_SECRET` and the variable `ACQUIA_PROMOTE_LIVE=true`.
 
 ## Operations
 
@@ -96,11 +84,13 @@ same-run artifact ID, its verified digest and profiles.
 
 Use `.github/workflows/promote.yml` for a scheduled promotion caller. It runs
 in the caller's `acquia-promote` environment so the caller supplies its own
-environment variables and secrets. Promotion stays in preview mode unless the
-environment variable `ACQUIA_PROMOTE_LIVE` is `true`; a caller can force preview
-for a manual run.
+environment variables and secrets. Live promotion requires a schedule or manual
+dispatch on `main` or `develop` with `ACQUIA_PROMOTE_LIVE=true`. Any explicit
+source and target must match the environment's configured IDs for a live run.
+Other events and forced dry runs validate and preview the requested operation.
 
 Sites that test against a prepared database can call
 [`behat-sharded.yml`](behat-shards/README.md) for parallel feature shards,
 a daily database snapshot, scoped retries and JUnit timing feedback.
-That separate workflow retains its pinned Lando snapshot runtime.
+The v2.1.0 snapshot workflow requires the caller's `BEHAT_SNAPSHOT_KEY`
+secret and retains its pinned Lando runtime.

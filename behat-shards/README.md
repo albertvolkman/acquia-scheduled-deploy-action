@@ -28,31 +28,37 @@ jobs:
     permissions:
       contents: read
       actions: write
-    uses: albertvolkman/acquia-scheduled-deploy-action/.github/workflows/behat-sharded.yml@v1.2.0
+    uses: albertvolkman/acquia-scheduled-deploy-action/.github/workflows/behat-sharded.yml@v2.1.0
     with:
       profile: ama-one
       shard-count: 4
       db-sync-site: one
     secrets:
+      BEHAT_SNAPSHOT_KEY: ${{ secrets.BEHAT_SNAPSHOT_KEY }}
       ACQUIA_API_ENV_UUID: ${{ secrets.ACQUIA_API_ENV_UUID }}
       ACQUIA_API2_KEY: ${{ secrets.ACQUIA_API2_KEY }}
       ACQUIA_API2_SECRET: ${{ secrets.ACQUIA_API2_SECRET }}
       ACQUIA_REPO: ${{ secrets.ACQUIA_REPO }}
 ```
 
-The cache-pruning job alone requests `actions: write`. It runs on the default
-branch after a successful base build, without checking out site code. Scope
-this workflow to repositories where the CI cache and one-day artifacts may
-hold the site's database and migrated files. The planner rejects PR events
-before checkout or cache lookup.
+Before switching to v2.1.0, generate a random 32-byte key with `openssl rand -hex 32`
+and store its 64 hex digits in the calling repository's `BEHAT_SNAPSHOT_KEY`
+Actions secret. The workflow encrypts the database, migrated files and fingerprint
+together before sharing them. Each shard decrypts the snapshot locally. Use this
+workflow on trusted refs because site scripts on those runners can read the restored data.
+
+Upgrading or rotating the key starts a fresh daily cache. Previously uploaded
+plaintext artifacts and caches keep their original access and retention. Remove any
+that contain restricted data from the calling repository during migration.
+The cache-pruning job alone requests `actions: write` and runs on the default
+branch after a successful base build.
 
 ## Site-owned setup
 
 The shared `lando-setup` action prepares the runner, verifies Lando 3.26.7,
 restores the Docker, orchestrator and Composer caches, installs the CA and
 retries startup until the app's build lock exists. The sharded workflow keeps
-AMA's Lando version and cache keys so existing snapshots can use the same MySQL
-image. Keep `.lando.yml`, executable `scripts/generate-lando-local`,
+AMA's Lando version and service image cache keys. Keep `.lando.yml`, executable `scripts/generate-lando-local`,
 `.behat.artifact.yml`, ChromeDriver and the Drupal database scripts in AMA.
 
 With `db-sync-site: one`, the workflow prints MySQL settings (best effort) and
@@ -99,8 +105,8 @@ Once the caller passes, retire AMA's `.github/actions/lando-setup`,
 | Push with no recent base | Build once, run `ci-db-export` and pass that build's artifact ID to every shard. Run `ci-db-restore` on the exported base. | All shards run after a successful build. |
 | Schedule or manual dispatch | Build today's base if absent. Only the default branch saves a shared base and prunes expired daily caches. | No shards run. |
 
-The planner reuses AMA's `behat-timings-` and `built-db-v2-YYYY-MM-DD` cache
-families. A snapshot contains `artifacts/built_db_data.tar.gz`,
+The planner uses `behat-timings-` and `built-db-v3-<key-id>-YYYY-MM-DD` cache
+families. Decryption restores `artifacts/built_db_data.tar.gz`,
 `artifacts/built_files.tar.gz` and `artifacts/built_db_inputs.txt`. Keep the
 MySQL image compatible across snapshot builds and all restoring runners.
 Before retiring the old CI, compare one warm push, one cache miss, and a

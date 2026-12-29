@@ -26,7 +26,7 @@ jobs:
       environment: ${{ steps.resolve.outputs.environment }}
     steps:
       - id: resolve
-        uses: albertvolkman/acquia-scheduled-deploy-action/resolve@v2.0.1
+        uses: albertvolkman/acquia-scheduled-deploy-action/resolve@v2.1.0
         with:
           release-branches: ${{ inputs.release-branches }}
           release-tag-regex: ${{ inputs.release-tag-regex }}
@@ -53,12 +53,12 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ inputs.node-version }}
-      - uses: albertvolkman/acquia-scheduled-deploy-action/build@v2.0.1
+      - uses: albertvolkman/acquia-scheduled-deploy-action/build@v2.1.0
         env:
           COMPOSER_AUTH: '{"github-oauth":{"github.com":"${{ github.token }}"}}'
         with:
           composer-flags: ${{ inputs.composer-flags }}
-      - uses: albertvolkman/acquia-scheduled-deploy-action/verify@v2.0.1
+      - uses: albertvolkman/acquia-scheduled-deploy-action/verify@v2.1.0
       - id: archive
         shell: bash
         run: |
@@ -77,8 +77,6 @@ jobs:
     if: always() && !cancelled() && needs.build.result == 'success' && (inputs.test-only || github.event_name == 'pull_request' || (needs.resolve.result == 'success' && needs.resolve.outputs.deploy == 'true'))
     runs-on: ubuntu-22.04
     timeout-minutes: 15
-    outputs:
-      verified-sha256: ${{ steps.digest.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -96,12 +94,10 @@ jobs:
       - env:
           EXPECTED_SHA256: ${{ needs.build.outputs.archive-sha256 }}
         run: echo "$EXPECTED_SHA256  $RUNNER_TEMP/download/artifact.tar.zst" | sha256sum --check
-      - id: digest
-        run: echo "sha256=$(sha256sum "$RUNNER_TEMP/download/artifact.tar.zst" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - run: |
           mkdir "$RUNNER_TEMP/artifact"
           tar -I zstd -xf "$RUNNER_TEMP/download/artifact.tar.zst" -C "$RUNNER_TEMP/artifact"
-      - uses: albertvolkman/acquia-scheduled-deploy-action/verify@v2.0.1
+      - uses: albertvolkman/acquia-scheduled-deploy-action/verify@v2.1.0
         with:
           tree: ${{ runner.temp }}/artifact
   behat:
@@ -111,7 +107,7 @@ jobs:
     with:
       profiles: ${{ inputs.behat-profiles }}
       artifact-id: ${{ needs.build.outputs.artifact-id }}
-      sha256: ${{ needs.verify.outputs.verified-sha256 }}
+      sha256: ${{ needs.build.outputs.archive-sha256 }}
       php-version: ${{ inputs.php-version }}
   push:
     needs: [resolve, build, verify, behat]
@@ -130,14 +126,11 @@ jobs:
           merge-multiple: true
       - env:
           EXPECTED_SHA256: ${{ needs.build.outputs.archive-sha256 }}
-          VERIFIED_SHA256: ${{ needs.verify.outputs.verified-sha256 }}
-        run: |
-          test "$EXPECTED_SHA256" = "$VERIFIED_SHA256"
-          echo "$VERIFIED_SHA256  $RUNNER_TEMP/download/artifact.tar.zst" | sha256sum --check
+        run: echo "$EXPECTED_SHA256  $RUNNER_TEMP/download/artifact.tar.zst" | sha256sum --check
       - run: |
           mkdir "$RUNNER_TEMP/artifact"
           tar -I zstd -xf "$RUNNER_TEMP/download/artifact.tar.zst" -C "$RUNNER_TEMP/artifact"
-      - uses: albertvolkman/acquia-scheduled-deploy-action/push@v2.0.1
+      - uses: albertvolkman/acquia-scheduled-deploy-action/push@v2.1.0
         with:
           tree: ${{ runner.temp }}/artifact
           kind: ${{ needs.resolve.outputs.kind }}

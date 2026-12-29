@@ -5,6 +5,7 @@ set -euo pipefail
 
 tree=$(cd "${1:?tree is required}" && pwd)
 kind="${2:?kind is required}"
+[[ "$kind" == branch || "$kind" == tag ]] || { echo "kind must be branch or tag" >&2; exit 1; }
 target="${3:?target ref is required}"
 source_ref="${4:?source ref is required}"
 sha="${5:?source sha is required}"

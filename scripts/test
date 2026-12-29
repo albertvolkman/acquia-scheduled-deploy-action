@@ -140,6 +140,9 @@ echo 1 > "$tree/v"
 push() { "$here/../push/push.sh" "$tree" "$@" >"$work/out" 2>&1; }
 at() { git --git-dir="$remote" rev-parse -q --verify "$1" 2>/dev/null; }
 
+GH_HEAD=aaa push tags typo v1 aaa
+check "unknown push kind creates no ref" "$?/$(at refs/heads/typo)" 1/
+
 for input in ACQUIA_GIT_URL ACQUIA_KNOWN_HOSTS ACQUIA_DEPLOY_SSH_KEY; do
   (unset "$input"; GH_HEAD=aaa push branch target develop aaa)
   check "$input is required" "$?/$(grep -c "$input" "$work/out")" 1/1
@@ -322,6 +325,10 @@ resolve() {
 resolve branch develop; check "develop deploys" "$deploy/$environment" true/acquia-deploy
 check "the prefix defaults to shadow refs" "$target" gha-build-develop
 resolve branch main; check "main deploys" "$deploy/$environment" true/acquia-deploy
+REF_DELETED=true resolve branch main
+check "branch deletion reported on the default branch skips deployment" "$deploy/$target" false/
+REF_DELETED=true resolve tag v1
+check "tag deletion skips deployment" "$deploy/$target" false/
 resolve branch master; check "master does not" "$deploy" false
 resolve tag 1.6.0; check "release tag deploys" "$deploy/$kind/$environment/$target" true/tag/acquia-deploy/gha-build-1.6.0
 resolve tag 1.5; check "a two-part release tag deploys" "$deploy" true
@@ -346,6 +353,8 @@ resolve branch develop push pipelines-build-; check "cutover prefix" "$target" p
 resolve branch main; check "main excluded on master sites" "$deploy" false
 resolve tag v1; check "short v tag" "$deploy" true
 resolve tag v; check "bare v" "$deploy" false
+TAG_REGEX='[' resolve tag v1 push '' 1
+check "malformed release-tag-regex produces no outputs" "$(cat "$out")" ""
 
 resolve branch develop push bad..prefix 1
 check "invalid prefix produces no target" "$target" ""
@@ -447,6 +456,10 @@ rm "$work/built/link"; ln -s /etc/passwd "$work/built/link"; rejects "tracked sy
 echo evil > "$work/built/.gitattributes"; rejects "altered .gitattributes" ".gitattributes"
 echo evil > "$work/built/$theme_rel/ama_dr_finder.libraries.yml"; rejects "altered libraries file" "libraries.yml"
 echo '{"changed":1}' > "$work/built/composer.lock"; verify; check "composer install may rewrite composer.lock" "$?" 0; good
+rm "$work/built/composer.lock"; rejects "missing tracked lockfile" "composer.lock"
+: > "$work/built/composer.lock"; rejects "empty tracked lockfile" "composer.lock"
+rm "$work/built/composer.lock"; ln -s app.php "$work/built/composer.lock"; rejects "symlinked tracked lockfile" "composer.lock"
+chmod +x "$work/built/composer.lock"; rejects "changed lockfile mode" "composer.lock"
 printf 'a\r\n' > "$work/built/n.crlf"; verify; check "line endings the commit will normalize are not a change" "$?" 0; good
 verify 0000000000000000000000000000000000000000; check "an unknown source commit fails" "$?" 128
 p="$work/built/docroot/sites/default/settings.acquia-pipelines.php"
@@ -455,6 +468,7 @@ rm "$p"; rejects "pipelines settings missing" "settings.acquia-pipelines.php"
 rm "$p"; ln -s /etc/passwd "$p"; rejects "pipelines settings as a symlink" "settings.acquia-pipelines.php"
 chmod +x "$p"; rejects "pipelines settings with a changed mode" "settings.acquia-pipelines.php"
 : > "$work/built/vendor/autoload.php"; rejects "empty autoload.php" "autoload.php"
+rm "$work/built/vendor/autoload.php"; mkdir "$work/built/vendor/autoload.php"; rejects "directory in place of autoload.php" "autoload.php"
 for f in docroot/index.php docroot/autoload.php docroot/core/lib/Drupal.php docroot/.htaccess; do
   rm "$work/built/$f"; rejects "missing $f" "$f"
 done
@@ -471,6 +485,7 @@ for f in css icons fonts images js twig; do
 done
 rm "$a/css/styles.css"; rejects "CSS missing while JS built" "css/styles.css"
 : > "$a/js/a.js"; rejects "empty built JS" "js/a.js"
+rm "$a/js/a.js"; mkdir "$a/js/a.js"; rejects "directory in place of built JS" "js/a.js"
 rm "$a/js/vendor/b.js"; rejects "missing vendor JS" "js/vendor/b.js"
 rm "$a/twig/01-atoms/a.twig"; rejects "no built twig templates" "twig templates"
 printf '  # css/retired.css: {}\n  https://cdn.example.com/x/js/widget.js: { type: external }\n' >> "$src/$theme_rel/ama_dr_finder.libraries.yml"

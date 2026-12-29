@@ -6,6 +6,8 @@ on:
     branches:
       - build-action
       - main
+    tags:
+      - 'v*'
 permissions:
   contents: read
 jobs:
@@ -29,6 +31,8 @@ jobs:
         uses: docker://rhysd/actionlint:1.7.9
 
   promotion-fixture:
+    needs: smoke
+    if: github.ref_type == 'tag'
     uses: ./.github/workflows/promote.yml
     with:
       source: 12345-aaaa1111-bbbb2222-cccc3333dddd

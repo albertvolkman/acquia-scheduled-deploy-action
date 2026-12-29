@@ -1,21 +1,71 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-workflows=.github/workflows
-deploy=$workflows/deploy.yml
-behat=$workflows/behat.yml
-promote=$workflows/promote.yml
-
-# A release must run its own actions, so every inner pin names one release tag.
-pins=$(sed -nE 's#.*uses: albertvolkman/acquia-scheduled-deploy-action([^@ ]*)@([^[:space:]]+).*#\2#p' "$deploy" "$promote" "$behat" | sort -u)
-[[ "$pins" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Shared actions must use one release tag' >&2; exit 1; }
-
-if sed -n '/name: Preview promotion/,/name: Promote live/p' "$promote" | grep -Eq 'api-key:|api-secret:'; then
-  echo 'Preview promotion passes credentials' >&2
-  exit 1
-fi
-if grep -Eq 'lando|composer install|ci-build-themes|ACQUIA_.*(SECRET|KEY)' "$behat"; then
+if grep -Eq 'lando|composer install|ci-build-themes|ACQUIA_.*(SECRET|KEY)' .github/workflows/behat.yml; then
   echo 'Unexpected dependency in artifact-backed Behat' >&2
   exit 1
 fi
-echo "Reusable workflow contract passed at $pins"
+
+plan=$(ruby -ryaml <<'RUBY'
+repo = 'albertvolkman/acquia-scheduled-deploy-action'
+jobs = %w[deploy promote behat].to_h do |name|
+  [name, YAML.safe_load(File.read(".github/workflows/#{name}.yml"), aliases: true).fetch('jobs')]
+end
+pins = jobs.values.flat_map(&:values).flat_map do |job|
+  ([job] + job.fetch('steps', [])).map do |entry|
+    action, pin = entry.fetch('uses', '').split('@', 2)
+    owner_repo = action.to_s.split('/').first(2).join('/').downcase
+    next unless owner_repo == repo
+    abort "Invalid release pin in #{entry['uses']}" unless pin&.match?(/\Av\d+\.\d+\.\d+\z/)
+    pin
+  end
+end.compact.uniq
+abort "Expected one shared release tag, found #{pins.inspect}" unless pins.one?
+if ENV['GITHUB_REF_TYPE'] == 'tag' && ENV.fetch('GITHUB_REF_NAME') != pins.first
+  abort "Release #{ENV['GITHUB_REF_NAME']} refers to shared actions at #{pins.first}"
+end
+
+steps = jobs.fetch('promote').fetch('promote').fetch('steps')
+planner = steps.find { |step| step['id'] == 'plan' }
+unless planner.fetch('env').fetch('ENABLE_LIVE') == "${{ vars.ACQUIA_PROMOTE_LIVE == 'true' }}"
+  abort 'Use the case-insensitive Actions comparison for ACQUIA_PROMOTE_LIVE'
+end
+actions = steps.select { |step| step['uses'] == "#{repo}@#{pins.first}" }
+abort 'Expected one preview and one live promotion' unless actions.size == 2
+%w[true false].each do |live|
+  selected = actions.select { |step| step['if'] == "steps.plan.outputs.live == '#{live}'" }
+  abort "Expected one action for live=#{live}" unless selected.one?
+  inputs = selected.first.fetch('with')
+  unless inputs['operation'] == 'promote' && inputs['dry-run'] == (live == 'false').to_s
+    abort "Incorrect promotion inputs for live=#{live}"
+  end
+  if live == 'false' && (inputs.key?('api-key') || inputs.key?('api-secret'))
+    abort 'Preview promotion passes credentials'
+  end
+end
+puts planner.fetch('run')
+RUBY
+)
+output=$(mktemp)
+trap 'rm -f -- "$output"' EXIT
+export GITHUB_EVENT_NAME=schedule GITHUB_REF=refs/heads/main ENABLE_LIVE=true FORCE_DRY_RUN=false
+export SOURCE=dev TARGET=test CONFIGURED_SOURCE=dev CONFIGURED_TARGET=test
+check_mode() {
+  local result
+  : > "$output"
+  if GITHUB_OUTPUT="$output" bash -eu -c "$plan" > /dev/null; then
+    result=$(cat "$output")
+  else
+    result=refused
+  fi
+  [[ "$result" == "$1" ]] || { echo "Expected $1 for $GITHUB_EVENT_NAME on $GITHUB_REF, got $result" >&2; exit 1; }
+}
+check_mode live=true
+GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/develop SOURCE='' TARGET='' check_mode live=true
+SOURCE=other check_mode refused
+TARGET=other check_mode refused
+GITHUB_EVENT_NAME=push check_mode live=false
+GITHUB_REF=refs/heads/feature check_mode live=false
+FORCE_DRY_RUN=true TARGET=fixture check_mode live=false
+ENABLE_LIVE=false check_mode live=false
+echo "Reusable workflow contract passed"

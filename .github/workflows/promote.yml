@@ -24,9 +24,30 @@ jobs:
       group: acquia-promote
       cancel-in-progress: false
     steps:
+      - id: plan
+        name: Select promotion mode
+        env:
+          ENABLE_LIVE: ${{ vars.ACQUIA_PROMOTE_LIVE == 'true' }}
+          FORCE_DRY_RUN: ${{ inputs.force-dry-run }}
+          SOURCE: ${{ inputs.source }}
+          TARGET: ${{ inputs.target }}
+          CONFIGURED_SOURCE: ${{ vars.ACQUIA_DEV_ENV_ID }}
+          CONFIGURED_TARGET: ${{ vars.ACQUIA_TEST_ENV_ID }}
+        run: |
+          live=false
+          if [[ "$ENABLE_LIVE" == true && "$FORCE_DRY_RUN" == false ]] &&
+             [[ "$GITHUB_EVENT_NAME" == schedule || "$GITHUB_EVENT_NAME" == workflow_dispatch ]] &&
+             [[ "$GITHUB_REF" == refs/heads/develop || "$GITHUB_REF" == refs/heads/main ]]; then
+            if [[ -n "$SOURCE" && "$SOURCE" != "$CONFIGURED_SOURCE" || -n "$TARGET" && "$TARGET" != "$CONFIGURED_TARGET" ]]; then
+              echo "::error::Requested environments differ from the configured live promotion."
+              exit 1
+            fi
+            live=true
+          fi
+          echo "live=$live" >> "$GITHUB_OUTPUT"
       - name: Preview promotion
-        if: inputs.force-dry-run || vars.ACQUIA_PROMOTE_LIVE != 'true' || (github.ref != 'refs/heads/develop' && github.ref != 'refs/heads/main')
-        uses: albertvolkman/acquia-scheduled-deploy-action@v2.0.1
+        if: steps.plan.outputs.live == 'false'
+        uses: albertvolkman/acquia-scheduled-deploy-action@v2.1.0
         with:
           operation: promote
           source: ${{ inputs.source || vars.ACQUIA_DEV_ENV_ID }}
@@ -34,8 +55,8 @@ jobs:
           ref: ${{ inputs.ref }}
           dry-run: 'true'
       - name: Promote live
-        if: inputs.force-dry-run == false && vars.ACQUIA_PROMOTE_LIVE == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main')
-        uses: albertvolkman/acquia-scheduled-deploy-action@v2.0.1
+        if: steps.plan.outputs.live == 'true'
+        uses: albertvolkman/acquia-scheduled-deploy-action@v2.1.0
         with:
           operation: promote
           source: ${{ vars.ACQUIA_DEV_ENV_ID }}

@@ -25,6 +25,11 @@ source .github/acquia-artifact.sh
 
 # Every tracked path must keep its content, type and mode. Composer rewrites only composer.lock.
 g read-tree "$sha"
+lock_mode=$(g ls-files -s -- composer.lock | cut -c1-6)
+if [[ -n "$lock_mode" ]]; then
+  lock="$tree/composer.lock"
+  [[ -f "$lock" && ! -L "$lock" && -s "$lock" && "$(file_mode "$lock")" == "$lock_mode" ]] || fail "invalid tracked composer.lock"
+fi
 g update-index -q --refresh >/dev/null || true
 ignore=(-e composer.lock)
 for copy in "${copies[@]}"; do
@@ -46,7 +51,7 @@ for copy in "${copies[@]}"; do
 done
 
 for path in "${required_files[@]}"; do
-  [ -s "$tree/$path" ] || fail "missing or empty built file: $path"
+  [[ -f "$tree/$path" && -s "$tree/$path" ]] || fail "missing or empty built file: $path"
 done
 for path in "${executables[@]}"; do
   [ -f "$tree/$path" ] && [ -x "$tree/$path" ] || fail "not executable: $path"
@@ -72,7 +77,7 @@ for library in "${libraries[@]}"; do
     for skip in "${asset_skip[@]}"; do
       [ "$path" != "$skip" ] || continue 2
     done
-    [ -s "$tree/$path" ] || fail "missing or empty theme asset: $path"
+    [[ -f "$tree/$path" && -s "$tree/$path" ]] || fail "missing or empty theme asset: $path"
   done <<<"$assets"
 done
 

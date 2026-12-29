@@ -227,6 +227,47 @@ fi''',
                 self.assertEqual(self.outputs(), {"source": source, "build": str(build).lower(),
                                                   "cache-key": match if source == "cache" else ""})
 
+    def test_encrypted_snapshot(self):
+        build = self.jobs["build-db"]["steps"]
+        test = self.jobs["test"]["steps"]
+        for step in build:
+            if step.get("uses", "").startswith(("actions/upload-artifact@", "actions/cache/save@")):
+                self.assertEqual(step["with"]["path"], "${{ runner.temp }}/built-db.tar.gpg")
+        encrypt = next(s["run"] for s in build if s.get("name") == "Encrypt snapshot")
+        decrypt = next(s["run"] for s in test if s.get("name") == "Decrypt snapshot")
+        gnupg = self.dir / "gnupg"
+        gnupg.mkdir(mode=0o700)
+        self.env.update(RUNNER_TEMP=str(self.dir), GNUPGHOME=str(gnupg), SNAPSHOT_KEY="a" * 64)
+        names = ("built_db_data.tar.gz", "built_files.tar.gz", "built_db_inputs.txt")
+        files = [self.dir / "artifacts" / name for name in names]
+        for path in files:
+            path.write_text(path.name)
+        shell = ["bash", "-euo", "pipefail", "-c"]
+        result = self.run_command([*shell, encrypt])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for path in files:
+            path.unlink()
+        self.assertNotEqual(self.run_command([*shell, decrypt], SNAPSHOT_KEY="b" * 64).returncode, 0)
+        self.assertFalse(any(path.exists() for path in files))
+        result = self.run_command([*shell, decrypt])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([path.read_text() for path in files], list(names))
+
+    def test_snapshot_key_rotation(self):
+        step = next(s["run"] for s in self.jobs["plan"]["steps"] if s.get("id") == "dates")
+        date = self.dir / "date"
+        date.write_text("#!/bin/sh\necho 2026-12-29\n")
+        date.chmod(0o755)
+        shell = ["bash", "-eu", "-c", step]
+        for key in ("", "short", "z" * 64):
+            self.assertNotEqual(self.run_command(shell, SNAPSHOT_KEY=key).returncode, 0)
+            self.assertFalse(self.output.exists())
+        self.assertEqual(self.run_command(shell, SNAPSHOT_KEY="a" * 64).returncode, 0)
+        old = self.outputs()["today"]
+        self.assertRegex(old, r"^built-db-v3-[a-f0-9]{16}-2026-12-29$")
+        self.assertEqual(self.run_command(shell, SNAPSHOT_KEY="b" * 64).returncode, 0)
+        self.assertNotEqual(old, self.outputs()["today"])
+
     def test_prune(self):
         # A local gh records calls; no real cache is read or deleted.
         gh = self.dir / "gh"
@@ -235,7 +276,8 @@ fi''',
         gh.chmod(0o755)
         (self.dir / "cache-list").write_text(
             "1\tbuilt-db-v2-2026-12-27\n2\tbuilt-db-v2-2026-12-28\n"
-            "3\tbehat-timings-2000-01-01\n4\tbuilt-db-v2-2026-12-29\n")
+            "3\tbehat-timings-2000-01-01\n4\tbuilt-db-v2-2026-12-29\n"
+            "5\tbuilt-db-v3-0123456789abcdef-2026-12-27\n6\tbuilt-db-v3-0123456789abcdef-2026-12-29\n")
         # macOS date lacks the runner's GNU -d option.
         date = self.dir / "date"
         date.write_text("#!/bin/sh\necho 2026-12-28\n")
@@ -244,9 +286,9 @@ fi''',
         result = self.run_command(["bash", "-euo", "pipefail", "-c", step],
                                   DEFAULT_BRANCH="develop", GITHUB_REPOSITORY="fixture/site")
         self.assertEqual(result.returncode, 0, result.stderr)
-        listed, deleted = (self.dir / "calls").read_text().splitlines()
+        listed, *deleted = (self.dir / "calls").read_text().splitlines()
         self.assertIn("ref=refs/heads/develop", listed)
-        self.assertEqual(deleted, "api -X DELETE repos/fixture/site/actions/caches/1")
+        self.assertEqual(deleted, [f"api -X DELETE repos/fixture/site/actions/caches/{i}" for i in (1, 5)])
 
 
 if __name__ == "__main__":
