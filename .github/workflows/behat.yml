@@ -18,7 +18,7 @@ jobs:
       - name: Install Lando
         uses: lando/setup-lando@v3.7.5
         with:
-          lando-version: 3.23.26
+          lando-version: 3.26.9
           auto-setup: lando setup --skip-install-ca --yes
       - name: Configure and start Lando
         run: |
