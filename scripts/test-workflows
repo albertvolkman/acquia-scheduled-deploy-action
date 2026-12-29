@@ -10,9 +10,9 @@ fixture=$workflows/smoke.yml
 for file in "$deploy" "$behat" "$promote" "$fixture"; do
   [ -s "$file" ] || { echo "Missing reusable workflow: $file" >&2; exit 1; }
 done
-pins=$(grep -hEo 'acquia-scheduled-deploy-action/(resolve|build|verify|push|\.github/workflows/(behat|deploy|promote)\.yml)@[0-9a-f]{40}' "$deploy" "$behat" "$promote" | sed 's/.*@//')
-[ -n "$pins" ] || { echo 'No full shared action pins found' >&2; exit 1; }
-[ "$(printf '%s\n' "$pins" | sort -u | wc -l | tr -d ' ')" = 1 ] || { echo 'Shared workflow/action pins differ' >&2; exit 1; }
+# Include the root promotion action as well as the subdirectory actions.
+pins=$(sed -nE 's#.*uses: albertvolkman/acquia-scheduled-deploy-action([^@ ]*)@([^[:space:]]+).*#\2#p' "$deploy" "$promote" | sort -u)
+[[ "$pins" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Shared actions must use one release tag' >&2; exit 1; }
 
 for condition in "github.event_name != 'pull_request'" "!cancelled()" "needs.build.result == 'success'" "needs.verify.result == 'success'"; do
   grep -Fq "$condition" "$deploy" || { echo "Missing deploy gate: $condition" >&2; exit 1; }
@@ -40,4 +40,4 @@ grep -Fq 'scripts/ci-behat-bootstrap' "$behat"
 grep -Fq 'scripts/ci-behat' "$behat"
 grep -Fq 'force-dry-run:' "$promote"
 grep -Fq "vars.ACQUIA_PROMOTE_LIVE != 'true'" "$promote"
-echo "Reusable workflow contract passed at $(printf '%s\n' "$pins" | head -1)"
+echo "Reusable workflow contract passed at $pins"

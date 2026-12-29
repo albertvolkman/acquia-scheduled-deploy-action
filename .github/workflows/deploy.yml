@@ -24,7 +24,7 @@ jobs:
       environment: ${{ steps.resolve.outputs.environment }}
     steps:
       - id: resolve
-        uses: albertvolkman/acquia-scheduled-deploy-action/resolve@42edfa3568fa324f8a1f4e1f4a7103fac2207e91
+        uses: albertvolkman/acquia-scheduled-deploy-action/resolve@v1.0.0
         with:
           release-branches: ${{ inputs.release-branches }}
           release-tag-regex: ${{ inputs.release-tag-regex }}
@@ -38,32 +38,32 @@ jobs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
       archive-sha256: ${{ steps.archive.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+      - uses: shivammathur/setup-php@2.40.0
         with:
           php-version: ${{ inputs.php-version }}
           tools: composer:${{ inputs.composer-version }}
           coverage: none
           extensions: ${{ inputs.php-extensions }}
           ini-values: memory_limit=-1
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: actions/setup-node@v6
         with:
           node-version: ${{ inputs.node-version }}
-      - uses: albertvolkman/acquia-scheduled-deploy-action/build@42edfa3568fa324f8a1f4e1f4a7103fac2207e91
+      - uses: albertvolkman/acquia-scheduled-deploy-action/build@v1.0.0
         env:
           COMPOSER_AUTH: '{"github-oauth":{"github.com":"${{ github.token }}"}}'
         with:
           composer-flags: ${{ inputs.composer-flags }}
-      - uses: albertvolkman/acquia-scheduled-deploy-action/verify@42edfa3568fa324f8a1f4e1f4a7103fac2207e91
+      - uses: albertvolkman/acquia-scheduled-deploy-action/verify@v1.0.0
       - id: archive
         shell: bash
         run: |
           tar --exclude=./.git -I 'zstd -T0 -3' -cf "$RUNNER_TEMP/artifact.tar.zst" .
           echo "sha256=$(sha256sum "$RUNNER_TEMP/artifact.tar.zst" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - id: upload
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        uses: actions/upload-artifact@v7
         with:
           name: acquia-artifact-${{ github.run_attempt }}
           path: ${{ runner.temp }}/artifact.tar.zst
@@ -78,7 +78,7 @@ jobs:
     outputs:
       verified-sha256: ${{ steps.digest.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -86,7 +86,7 @@ jobs:
           ARTIFACT_ID: ${{ needs.build.outputs.artifact-id }}
           EXPECTED_SHA256: ${{ needs.build.outputs.archive-sha256 }}
         run: test -n "$ARTIFACT_ID" && test -n "$EXPECTED_SHA256"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ needs.build.outputs.artifact-id }}
           path: ${{ runner.temp }}/download
@@ -99,7 +99,7 @@ jobs:
       - run: |
           mkdir "$RUNNER_TEMP/artifact"
           tar -I zstd -xf "$RUNNER_TEMP/download/artifact.tar.zst" -C "$RUNNER_TEMP/artifact"
-      - uses: albertvolkman/acquia-scheduled-deploy-action/verify@42edfa3568fa324f8a1f4e1f4a7103fac2207e91
+      - uses: albertvolkman/acquia-scheduled-deploy-action/verify@v1.0.0
         with:
           tree: ${{ runner.temp }}/artifact
   push:
@@ -112,7 +112,7 @@ jobs:
       group: deploy-push-${{ needs.resolve.outputs.target }}
       queue: max
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ needs.build.outputs.artifact-id }}
           path: ${{ runner.temp }}/download
@@ -126,7 +126,7 @@ jobs:
       - run: |
           mkdir "$RUNNER_TEMP/artifact"
           tar -I zstd -xf "$RUNNER_TEMP/download/artifact.tar.zst" -C "$RUNNER_TEMP/artifact"
-      - uses: albertvolkman/acquia-scheduled-deploy-action/push@42edfa3568fa324f8a1f4e1f4a7103fac2207e91
+      - uses: albertvolkman/acquia-scheduled-deploy-action/push@v1.0.0
         with:
           tree: ${{ runner.temp }}/artifact
           kind: ${{ needs.resolve.outputs.kind }}

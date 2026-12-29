@@ -2,7 +2,7 @@
 
 ## Build and publish
 
-A site pins each step as `OWNER/acquia-scheduled-deploy-action/NAME@FULL_SHA`.
+A site pins each step as `OWNER/acquia-scheduled-deploy-action/NAME@v1.0.0`.
 The [migration plan](plan.md) contains the five site patches, manifests, theme
 scripts, local checks and proof. Jobs run on Linux with Bash and Git.
 
@@ -28,7 +28,7 @@ Use one scheduled job to switch development to a Git branch, wait for Acquia to 
 
 ## Site workflow
 
-Save this example in the site's `.github/workflows/` directory. Replace `COMMIT_SHA` with a reviewed full commit SHA. Set the schedule in the site repository.
+Save this example in the site's `.github/workflows/` directory. Set the schedule in the site repository.
 
 ```yaml
 name: Promote development to staging
@@ -47,7 +47,7 @@ jobs:
     runs-on: ubuntu-24.04
     environment: acquia-promote
     steps:
-      - uses: albertvolkman/acquia-scheduled-deploy-action@COMMIT_SHA
+      - uses: albertvolkman/acquia-scheduled-deploy-action@v1.0.0
         with:
           operation: promote
           source: ${{ vars.ACQUIA_DEV_ENV_ID }}

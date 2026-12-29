@@ -12,11 +12,11 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Checkout caller
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Install Lando
-        uses: lando/setup-lando@373c8d55728720c6e50a173964ddcf5e3f44efa2 # v3.7.5
+        uses: lando/setup-lando@v3.7.5
         with:
           lando-version: 3.23.26
           auto-setup: lando setup --skip-install-ca --yes
@@ -29,7 +29,7 @@ jobs:
           COMPOSER_AUTH: '{"github-oauth":{"github.com":"${{ github.token }}"}}'
         run: lando composer install --no-interaction
       - name: Set up Node
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        uses: actions/setup-node@v6
         with:
           node-version: '20.18.0'
       - name: Build themes

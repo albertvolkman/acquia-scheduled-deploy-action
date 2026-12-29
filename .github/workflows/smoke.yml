@@ -12,7 +12,7 @@ jobs:
   smoke:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@v4.2.2
       - name: Dry-run switch
         uses: ./
         with:
@@ -24,7 +24,7 @@ jobs:
       - name: Test reusable workflow contract
         run: scripts/test-workflows
       - name: Lint workflows
-        uses: docker://rhysd/actionlint:1.7.9@sha256:a0383f60d92601e2694e24b24d37df7b6a40bed7cedbc447611c50009bf02d94
+        uses: docker://rhysd/actionlint:1.7.9
 
   promotion-fixture:
     uses: ./.github/workflows/promote.yml
