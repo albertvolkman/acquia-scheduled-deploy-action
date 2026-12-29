@@ -101,7 +101,7 @@ def aggregate():
     return len(durations)
 
 
-def run(files, profile):
+def run(files, profile, runner):
     if not isinstance(files, list) or not files:
         raise ValueError("a shard must contain at least one feature")
     available = {str(path) for path in feature_files()}
@@ -109,7 +109,7 @@ def run(files, profile):
         raise ValueError("shard contains an unknown feature path")
     if len(files) != len(set(files)):
         raise ValueError("duplicate feature in shard")
-    common = ["scripts/ci-behat", "--strict", "--verbose", "--config=.behat.artifact.yml",
+    common = [*runner, "--strict", "--verbose", "--config=.behat.artifact.yml",
               f"--profile={profile}", "--format=pretty"]
     first = ["--out=std", "--format=junit", "--out=artifacts/junit"]
     for attempt in range(3):
@@ -127,7 +127,7 @@ def output(name, value):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("operation", choices=("plan", "timings", "run"))
+    parser.add_argument("operation", choices=("plan", "timings", "run", "run-lando"))
     operation = parser.parse_args().operation
     if operation == "plan":
         matrix = plan(int(os.environ["SHARD_COUNT"]))
@@ -135,4 +135,5 @@ if __name__ == "__main__":
     elif operation == "timings":
         output("features", aggregate())
     else:
-        sys.exit(run(json.loads(os.environ["SHARD_FILES"]), os.environ["BEHAT_PROFILE"]))
+        runner = ["lando", "behat"] if operation == "run-lando" else ["scripts/ci-behat"]
+        sys.exit(run(json.loads(os.environ["SHARD_FILES"]), os.environ["BEHAT_PROFILE"], runner))

@@ -8,29 +8,31 @@ fi
 
 plan=$(ruby -ryaml <<'RUBY'
 repo = 'albertvolkman/acquia-scheduled-deploy-action'
-jobs = %w[deploy promote behat].to_h do |name|
-  [name, YAML.safe_load(File.read(".github/workflows/#{name}.yml"), aliases: true).fetch('jobs')]
+workflows = Dir['.github/workflows/*.yml'].to_h do |file|
+  [File.basename(file, '.yml'), YAML.safe_load(File.read(file), aliases: true)]
 end
-pins = jobs.values.flat_map(&:values).flat_map do |job|
-  ([job] + job.fetch('steps', [])).map do |entry|
-    action, pin = entry.fetch('uses', '').split('@', 2)
-    owner_repo = action.to_s.split('/').first(2).join('/').downcase
-    next unless owner_repo == repo
-    abort "Invalid release pin in #{entry['uses']}" unless pin&.match?(/\Av\d+\.\d+\.\d+\z/)
-    pin
+workflows.each_value do |workflow|
+  workflow.fetch('jobs').each_value do |job|
+    ([job] + job.fetch('steps', [])).each do |entry|
+      action, ref = entry.fetch('uses', '').split('@', 2)
+      next unless action.to_s.split('/').first(2).join('/').downcase == repo
+      abort "Expected @main in #{entry['uses']}" unless ref == 'main'
+    end
   end
-end.compact.uniq
-abort "Expected one shared release tag, found #{pins.inspect}" unless pins.one?
-if ENV['GITHUB_REF_TYPE'] == 'tag' && ENV.fetch('GITHUB_REF_NAME') != pins.first
-  abort "Release #{ENV['GITHUB_REF_NAME']} refers to shared actions at #{pins.first}"
 end
+# Ruby's YAML 1.1 parser reads the unquoted on key as true.
+deploy = workflows.fetch('deploy').fetch(true).fetch('workflow_call').fetch('inputs')
+promote = workflows.fetch('promote').fetch(true).fetch('workflow_call').fetch('inputs')
+prefix = deploy.fetch('artifact-prefix').fetch('default')
+abort 'Expected repository artifact prefix with shadow fallback' unless prefix == "${{ vars.ARTIFACT_PREFIX || 'gha-build-' }}"
+abort 'Promotion must select the develop build' unless promote.fetch('ref').fetch('default') == "#{prefix}develop"
 
-steps = jobs.fetch('promote').fetch('promote').fetch('steps')
+steps = workflows.fetch('promote').fetch('jobs').fetch('promote').fetch('steps')
 planner = steps.find { |step| step['id'] == 'plan' }
 unless planner.fetch('env').fetch('ENABLE_LIVE') == "${{ vars.ACQUIA_PROMOTE_LIVE == 'true' }}"
   abort 'Use the case-insensitive Actions comparison for ACQUIA_PROMOTE_LIVE'
 end
-actions = steps.select { |step| step['uses'] == "#{repo}@#{pins.first}" }
+actions = steps.select { |step| step['uses'] == "#{repo}@main" }
 abort 'Expected one preview and one live promotion' unless actions.size == 2
 %w[true false].each do |live|
   selected = actions.select { |step| step['if'] == "steps.plan.outputs.live == '#{live}'" }

@@ -19,9 +19,10 @@ g() {
 
 file_mode() { if [ -x "$1" ]; then echo 100755; else echo 100644; fi; }
 
-copies=() required_files=() executables=() htaccess_markers=()
+required_files=() executables=() htaccess_markers=()
 links=() libraries=() asset_skip=() prune_extra=()
-source .github/acquia-artifact.sh
+# shellcheck source=artifact-manifest.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../artifact-manifest.sh"
 
 # Every tracked path must keep its content, type and mode. Composer rewrites only composer.lock.
 g read-tree "$sha"

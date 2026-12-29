@@ -2,7 +2,7 @@
 
 ## Build and publish
 
-A site pins each step as `OWNER/acquia-scheduled-deploy-action/NAME@v2.1.0` after the release is tagged. Each release commit pins its deployment actions to its immutable release tag. Before tagging, run `GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v2.1.0 scripts/test-workflows` for the intended version. The tag push runs the same check and the reusable promotion fixture.
+Sites following the shared workflows on `main` pick up changes to both the workflows and their component actions. The shared workflows reference this repository's actions at `@main`. Run `scripts/test-workflows` to check those references and the promotion contract.
 The [migration plan](plan.md) contains the five site patches, manifests, theme
 scripts, local checks and proof. Jobs run on Linux with Bash and Git.
 
@@ -15,7 +15,11 @@ scripts, local checks and proof. Jobs run on Linux with Bash and Git.
 
 The build and verification steps source `.github/acquia-artifact.sh` from the site.
 Use Bash arrays of relative paths. Write copies as `destination=source` and links
-as `link=literal-relative-target`. Both build and verify read `copies` and
+as `link=literal-relative-target`. Sites with the standard Drupal multisite layout
+can list their directory names in `multisite_sites`. For example,
+`multisite_sites=(chesites in_full_health release_the_pressure)` adds the shared
+`sites.php` and each site's settings, pipeline settings, services and memcache
+copies. Use `copies` for additional paths. Both build and verify read `copies` and
 `executables`. The verifier checks `required_files`, `htaccess_markers`, `links`
 and `libraries`, skips exact theme asset paths in `asset_skip`, and prunes exact
 third-party directories in `prune_extra`. Omitted arrays are empty. Put other
@@ -41,12 +45,10 @@ permissions: {}
 
 jobs:
   promote:
-    uses: albertvolkman/acquia-scheduled-deploy-action/.github/workflows/promote.yml@v2.1.0
-    with:
-      ref: ${{ vars.ARTIFACT_PREFIX || 'gha-build-' }}develop
+    uses: albertvolkman/acquia-scheduled-deploy-action/.github/workflows/promote.yml@main
 ```
 
-For a custom artifact prefix, set `ARTIFACT_PREFIX` as a repository or organization variable so the caller can resolve the ref. In the site's `acquia-promote` environment, set `ACQUIA_DEV_ENV_ID` and `ACQUIA_TEST_ENV_ID`. Confirm the branch and environment IDs in a dry run, then set the environment secrets `ACQUIA_API2_KEY` and `ACQUIA_API2_SECRET` and the variable `ACQUIA_PROMOTE_LIVE=true`.
+For a custom artifact prefix, set `ARTIFACT_PREFIX` in the site repository or its organization. Both shared workflows default to `gha-build-`. Deploy accepts an explicit `artifact-prefix` override and promotion accepts a full `ref` override. In the site's `acquia-promote` environment, set `ACQUIA_DEV_ENV_ID` and `ACQUIA_TEST_ENV_ID`. Confirm the branch and environment IDs in a dry run, then set the environment secrets `ACQUIA_API2_KEY` and `ACQUIA_API2_SECRET` and the variable `ACQUIA_PROMOTE_LIVE=true`.
 
 ## Operations
 
@@ -65,6 +67,8 @@ The SDK caches a bearer token in the temporary home. Cleanup is best effort. Use
 Run `scripts/test` locally with Bash, Git and jq. It uses a mock CLI, a stub GitHub API and local Git remotes. The smoke workflow runs the same offline checks and a composite dry run. A live Acquia pilot is still pending.
 
 ## Reusable pipeline workflows
+
+Sites with a local `scripts/test-ci-contract` can call `.github/workflows/contract.yml@main` in a `contract` job and set `needs: contract` on deploy.
 
 Call `.github/workflows/deploy.yml` to build one archive, verify it in a
 fresh job, and push that same verified archive to Acquia. Sites can set

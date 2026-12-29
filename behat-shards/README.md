@@ -28,7 +28,7 @@ jobs:
     permissions:
       contents: read
       actions: write
-    uses: albertvolkman/acquia-scheduled-deploy-action/.github/workflows/behat-sharded.yml@v2.1.0
+    uses: albertvolkman/acquia-scheduled-deploy-action/.github/workflows/behat-sharded.yml@main
     with:
       profile: ama-one
       shard-count: 4

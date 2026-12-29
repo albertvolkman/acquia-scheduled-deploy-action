@@ -6,7 +6,9 @@ on:
       test-only: { type: boolean, default: false }
       release-branches: { type: string, default: 'develop master' }
       release-tag-regex: { type: string, default: '^v[0-9]' }
-      artifact-prefix: { type: string, default: 'gha-build-' }
+      artifact-prefix:
+        type: string
+        default: ${{ vars.ARTIFACT_PREFIX || 'gha-build-' }}
       php-version: { type: string, default: '8.3' }
       composer-version: { type: string, default: '2.9.8' }
       php-extensions: { type: string, default: 'bcmath, curl, dom, gd, iconv, intl, mbstring, simplexml, xml, xmlwriter, zip' }
@@ -26,7 +28,7 @@ jobs:
       environment: ${{ steps.resolve.outputs.environment }}
     steps:
       - id: resolve
-        uses: albertvolkman/acquia-scheduled-deploy-action/resolve@v2.1.0
+        uses: albertvolkman/acquia-scheduled-deploy-action/resolve@main
         with:
           release-branches: ${{ inputs.release-branches }}
           release-tag-regex: ${{ inputs.release-tag-regex }}
@@ -53,12 +55,12 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ inputs.node-version }}
-      - uses: albertvolkman/acquia-scheduled-deploy-action/build@v2.1.0
+      - uses: albertvolkman/acquia-scheduled-deploy-action/build@main
         env:
           COMPOSER_AUTH: '{"github-oauth":{"github.com":"${{ github.token }}"}}'
         with:
           composer-flags: ${{ inputs.composer-flags }}
-      - uses: albertvolkman/acquia-scheduled-deploy-action/verify@v2.1.0
+      - uses: albertvolkman/acquia-scheduled-deploy-action/verify@main
       - id: archive
         shell: bash
         run: |
@@ -97,7 +99,7 @@ jobs:
       - run: |
           mkdir "$RUNNER_TEMP/artifact"
           tar -I zstd -xf "$RUNNER_TEMP/download/artifact.tar.zst" -C "$RUNNER_TEMP/artifact"
-      - uses: albertvolkman/acquia-scheduled-deploy-action/verify@v2.1.0
+      - uses: albertvolkman/acquia-scheduled-deploy-action/verify@main
         with:
           tree: ${{ runner.temp }}/artifact
   behat:
@@ -130,7 +132,7 @@ jobs:
       - run: |
           mkdir "$RUNNER_TEMP/artifact"
           tar -I zstd -xf "$RUNNER_TEMP/download/artifact.tar.zst" -C "$RUNNER_TEMP/artifact"
-      - uses: albertvolkman/acquia-scheduled-deploy-action/push@v2.1.0
+      - uses: albertvolkman/acquia-scheduled-deploy-action/push@main
         with:
           tree: ${{ runner.temp }}/artifact
           kind: ${{ needs.resolve.outputs.kind }}

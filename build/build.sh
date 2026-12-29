@@ -7,8 +7,9 @@ read -r -a flags <<<"${COMPOSER_FLAGS:---no-interaction}"
 composer install "${flags[@]}"
 unset COMPOSER_AUTH
 
-copies=() executables=()
-source .github/acquia-artifact.sh
+executables=()
+# shellcheck source=artifact-manifest.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../artifact-manifest.sh"
 for copy in "${copies[@]}"; do
   dest="${copy%%=*}"
   mkdir -p "$(dirname "$dest")"

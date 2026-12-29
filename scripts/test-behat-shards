@@ -136,6 +136,19 @@ fi''',
             self.assertEqual(calls.read_text().splitlines(), ["setup"] + ["start"] * min(attempt, 3))
             self.assertTrue((self.dir / "compose").samefile(self.outputs()["LANDO_ORCHESTRATOR_BIN"]))
 
+    def test_snapshot_runner(self):
+        feature = self.feature("one file", "")
+        lando = self.dir / "lando"
+        lando.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > calls\n')
+        lando.chmod(0o755)
+        step = next(s for s in self.jobs["test"]["steps"] if "behat-shards@" in s.get("uses", ""))
+        result = self.tool(step["with"]["operation"], SHARD_FILES=json.dumps([feature]), BEHAT_PROFILE="site")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        args = (self.dir / "calls").read_text().splitlines()
+        self.assertEqual(args[0], "behat")
+        self.assertIn("--profile=site", args)
+        self.assertEqual(args[-2:], ["--", feature])
+
     def test_runner(self):
         feature = self.feature("one file; literal", "")
         calls = self.dir / "calls"

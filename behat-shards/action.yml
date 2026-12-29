@@ -8,7 +8,7 @@ inputs:
     description: Directory containing the site and its features
     default: .
   operation:
-    description: plan, start-apache, run or timings
+    description: plan, start-apache, run, run-lando or timings
     required: true
   shard-count:
     description: Maximum number of parallel shards

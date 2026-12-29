@@ -553,5 +553,41 @@ check "a failed install stops before themes" "$?/$(test -e "$site/themes" && ech
 FAIL_THEME=true build
 check "a failed site build fails the job" "$?" 1
 
+# Exercise the same manifest through both actions, including an extra explicit copy.
+printf 'multisite_sites=(alpha beta)\n' >> "$site/.github/acquia-artifact.sh"
+mkdir -p "$site/conf/drupal" "$site/conf/pipelines" "$site/vendor/composer"
+echo sites > "$site/conf/pipelines/sites.php"
+echo memcache > "$site/conf/drupal/memcache.yml"
+for name in alpha beta; do
+  echo "drupal $name" > "$site/conf/drupal/settings.$name.php"
+  echo "pipelines $name" > "$site/conf/pipelines/settings.$name.pipelines.php"
+  echo "services $name" > "$site/conf/drupal/services.$name.yml"
+done
+git init -q "$site"
+git -C "$site" add .github conf defaults.php scripts
+git -C "$site" -c user.name=t -c user.email=t@t commit -qm multisite
+sha=$(git -C "$site" rev-parse HEAD)
+printf "  'reference' => '%s',\n" "$sha" > "$site/vendor/composer/installed.php"
+build
+check "multisite builds alongside explicit copies" "$?" 0
+check "shared sites.php" "$(cat "$site/docroot/sites/sites.php")" sites
+for name in alpha beta; do
+  dir="$site/docroot/sites/$name"
+  check "$name settings" "$(cat "$dir/settings.php")" "drupal $name"
+  check "$name pipeline settings" "$(cat "$dir/settings.pipelines.php")" "pipelines $name"
+  check "$name services" "$(cat "$dir/services.yml")" "services $name"
+  check "$name memcache" "$(cat "$dir/memcache.yml")" memcache
+done
+(cd "$site" && "$here/../verify/verify.sh" . "$sha") > "$work/out" 2>&1
+check "verifier accepts expanded copies" "$?" 0
+echo wrong > "$site/docroot/sites/beta/settings.php"
+(cd "$site" && "$here/../verify/verify.sh" . "$sha") > "$work/out" 2>&1
+check "verifier rejects altered multisite settings" "$?" 1
+grep -Fq 'not a copy of conf/drupal/settings.beta.php' "$work/out"
+check "verifier identified the altered copy" "$?" 0
+printf 'multisite_sites=(../wrong)\n' >> "$site/.github/acquia-artifact.sh"
+build
+check "invalid multisite directory fails the build" "$?" 1
+
 echo "$passed passed, $failed failed"
 [ "$failed" -eq 0 ]
