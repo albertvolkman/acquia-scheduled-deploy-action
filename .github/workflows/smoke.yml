@@ -1,5 +1,7 @@
 name: Smoke tests
 on:
+  pull_request:
+  workflow_dispatch:
   push:
     branches:
       - build-action
@@ -19,3 +21,15 @@ jobs:
           ref: gha-build-develop
       - name: Test deploy script
         run: scripts/test
+      - name: Test reusable workflow contract
+        run: scripts/test-workflows
+      - name: Lint workflows
+        uses: docker://rhysd/actionlint:1.7.9@sha256:a0383f60d92601e2694e24b24d37df7b6a40bed7cedbc447611c50009bf02d94
+
+  promotion-fixture:
+    uses: ./.github/workflows/promote.yml
+    with:
+      source: 12345-aaaa1111-bbbb2222-cccc3333dddd
+      target: 12345-eeee4444-ffff5555-aaaa6666bbbb
+      ref: gha-build-develop
+      force-dry-run: true

@@ -75,3 +75,21 @@ Each command waits for the Acquia task. A failed deployment leaves the successfu
 The SDK caches a bearer token in the temporary home. Cleanup is best effort. Use an ephemeral runner because a failed removal can leave the token accessible to the runner account.
 
 Run `scripts/test` locally with Bash, Git and jq. It uses a mock CLI, a stub GitHub API and local Git remotes. The smoke workflow runs the same offline checks and a composite dry run. A live Acquia pilot is still pending.
+
+## Reusable pipeline workflows
+
+Site repositories can call the pinned reusable workflows at
+`.github/workflows/deploy.yml` and `.github/workflows/behat.yml` to keep build,
+artifact verification, gated Acquia push and Behat job wiring here. Each site
+still provides `.github/acquia-artifact.sh`, `scripts/ci-build-themes`,
+`scripts/ci-behat-bootstrap`, and `scripts/ci-behat`. The caller should make
+Behat and its site contract check required dependencies of deploy. The deploy
+workflow builds once, uploads a content-addressed artifact, verifies it in a
+fresh job, then gates the SSH push on the verified checksum and successful job
+results.
+
+Use `.github/workflows/promote.yml` for a scheduled promotion caller. It runs
+in the caller's `acquia-promote` environment so the caller supplies its own
+environment variables and secrets. Promotion stays in preview mode unless the
+environment variable `ACQUIA_PROMOTE_LIVE` is `true`; a caller can force preview
+for a manual run.

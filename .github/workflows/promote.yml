@@ -1,0 +1,46 @@
+name: Reusable Acquia promotion
+on:
+  workflow_call:
+    inputs:
+      source:
+        type: string
+        default: ''
+      target:
+        type: string
+        default: ''
+      ref:
+        type: string
+        required: true
+      force-dry-run:
+        type: boolean
+        default: false
+permissions: {}
+jobs:
+  promote:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: acquia-promote
+    concurrency:
+      group: acquia-promote
+      cancel-in-progress: false
+    steps:
+      - name: Preview promotion
+        if: inputs.force-dry-run || vars.ACQUIA_PROMOTE_LIVE != 'true' || (github.ref != 'refs/heads/develop' && github.ref != 'refs/heads/main')
+        uses: albertvolkman/acquia-scheduled-deploy-action@42edfa3568fa324f8a1f4e1f4a7103fac2207e91
+        with:
+          operation: promote
+          source: ${{ inputs.source || vars.ACQUIA_DEV_ENV_ID }}
+          target: ${{ inputs.target || vars.ACQUIA_TEST_ENV_ID }}
+          ref: ${{ inputs.ref }}
+          dry-run: 'true'
+      - name: Promote live
+        if: inputs.force-dry-run == false && vars.ACQUIA_PROMOTE_LIVE == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main')
+        uses: albertvolkman/acquia-scheduled-deploy-action@42edfa3568fa324f8a1f4e1f4a7103fac2207e91
+        with:
+          operation: promote
+          source: ${{ vars.ACQUIA_DEV_ENV_ID }}
+          target: ${{ vars.ACQUIA_TEST_ENV_ID }}
+          ref: ${{ inputs.ref }}
+          dry-run: 'false'
+          api-key: ${{ secrets.ACQUIA_API2_KEY }}
+          api-secret: ${{ secrets.ACQUIA_API2_SECRET }}

@@ -1,0 +1,45 @@
+name: Reusable Behat tests
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  behat:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout caller
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install Lando
+        uses: lando/setup-lando@373c8d55728720c6e50a173964ddcf5e3f44efa2 # v3.7.5
+        with:
+          lando-version: 3.23.26
+          auto-setup: lando setup --skip-install-ca --yes
+      - name: Configure and start Lando
+        run: |
+          cp .github/ci/lando.yml .lando.yml
+          lando start
+      - name: Install Composer dependencies
+        env:
+          COMPOSER_AUTH: '{"github-oauth":{"github.com":"${{ github.token }}"}}'
+        run: lando composer install --no-interaction
+      - name: Set up Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '20.18.0'
+      - name: Build themes
+        run: scripts/ci-build-themes
+      - name: Install synthetic sites
+        run: scripts/ci-behat-bootstrap
+      - name: Run Behat
+        run: scripts/ci-behat
+      - name: Lando logs on failure
+        if: failure()
+        run: |
+          set +e
+          lando logs 2>&1 | tail -c 16000 | sed -E 's/[[:alnum:]_+\/=.-]{32,}/[REDACTED]/g'

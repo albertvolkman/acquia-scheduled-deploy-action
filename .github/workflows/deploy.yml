@@ -1,0 +1,136 @@
+name: Reusable Acquia deploy
+on:
+  workflow_call:
+    inputs:
+      release-branches: { type: string, default: 'develop master' }
+      release-tag-regex: { type: string, default: '^v[0-9]' }
+      artifact-prefix: { type: string, default: 'gha-build-' }
+      php-version: { type: string, default: '8.3' }
+      composer-version: { type: string, default: '2.9.8' }
+      php-extensions: { type: string, default: 'bcmath, curl, dom, gd, iconv, intl, mbstring, simplexml, xml, xmlwriter, zip' }
+      node-version: { type: string, default: '20.18.0' }
+      composer-flags: { type: string, default: '--no-interaction' }
+permissions:
+  contents: read
+jobs:
+  resolve:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    outputs:
+      deploy: ${{ steps.resolve.outputs.deploy }}
+      kind: ${{ steps.resolve.outputs.kind }}
+      target: ${{ steps.resolve.outputs.target }}
+      environment: ${{ steps.resolve.outputs.environment }}
+    steps:
+      - id: resolve
+        uses: albertvolkman/acquia-scheduled-deploy-action/resolve@42edfa3568fa324f8a1f4e1f4a7103fac2207e91
+        with:
+          release-branches: ${{ inputs.release-branches }}
+          release-tag-regex: ${{ inputs.release-tag-regex }}
+          artifact-prefix: ${{ inputs.artifact-prefix }}
+  build:
+    needs: resolve
+    if: always() && !cancelled() && (github.event_name == 'pull_request' || (needs.resolve.result == 'success' && needs.resolve.outputs.deploy == 'true'))
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      archive-sha256: ${{ steps.archive.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        with:
+          php-version: ${{ inputs.php-version }}
+          tools: composer:${{ inputs.composer-version }}
+          coverage: none
+          extensions: ${{ inputs.php-extensions }}
+          ini-values: memory_limit=-1
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: ${{ inputs.node-version }}
+      - uses: albertvolkman/acquia-scheduled-deploy-action/build@42edfa3568fa324f8a1f4e1f4a7103fac2207e91
+        env:
+          COMPOSER_AUTH: '{"github-oauth":{"github.com":"${{ github.token }}"}}'
+        with:
+          composer-flags: ${{ inputs.composer-flags }}
+      - uses: albertvolkman/acquia-scheduled-deploy-action/verify@42edfa3568fa324f8a1f4e1f4a7103fac2207e91
+      - id: archive
+        shell: bash
+        run: |
+          tar --exclude=./.git -I 'zstd -T0 -3' -cf "$RUNNER_TEMP/artifact.tar.zst" .
+          echo "sha256=$(sha256sum "$RUNNER_TEMP/artifact.tar.zst" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: acquia-artifact-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/artifact.tar.zst
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+  verify:
+    needs: [resolve, build]
+    if: always() && !cancelled() && needs.build.result == 'success' && (github.event_name == 'pull_request' || (needs.resolve.result == 'success' && needs.resolve.outputs.deploy == 'true'))
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    outputs:
+      verified-sha256: ${{ steps.digest.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - env:
+          ARTIFACT_ID: ${{ needs.build.outputs.artifact-id }}
+          EXPECTED_SHA256: ${{ needs.build.outputs.archive-sha256 }}
+        run: test -n "$ARTIFACT_ID" && test -n "$EXPECTED_SHA256"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          path: ${{ runner.temp }}/download
+          merge-multiple: true
+      - env:
+          EXPECTED_SHA256: ${{ needs.build.outputs.archive-sha256 }}
+        run: echo "$EXPECTED_SHA256  $RUNNER_TEMP/download/artifact.tar.zst" | sha256sum --check
+      - id: digest
+        run: echo "sha256=$(sha256sum "$RUNNER_TEMP/download/artifact.tar.zst" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - run: |
+          mkdir "$RUNNER_TEMP/artifact"
+          tar -I zstd -xf "$RUNNER_TEMP/download/artifact.tar.zst" -C "$RUNNER_TEMP/artifact"
+      - uses: albertvolkman/acquia-scheduled-deploy-action/verify@42edfa3568fa324f8a1f4e1f4a7103fac2207e91
+        with:
+          tree: ${{ runner.temp }}/artifact
+  push:
+    needs: [resolve, build, verify]
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.resolve.result == 'success' && needs.resolve.outputs.deploy == 'true' && needs.build.result == 'success' && needs.verify.result == 'success'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    environment: ${{ needs.resolve.outputs.environment }}
+    concurrency:
+      group: deploy-push-${{ needs.resolve.outputs.target }}
+      queue: max
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          path: ${{ runner.temp }}/download
+          merge-multiple: true
+      - env:
+          EXPECTED_SHA256: ${{ needs.build.outputs.archive-sha256 }}
+          VERIFIED_SHA256: ${{ needs.verify.outputs.verified-sha256 }}
+        run: |
+          test "$EXPECTED_SHA256" = "$VERIFIED_SHA256"
+          echo "$VERIFIED_SHA256  $RUNNER_TEMP/download/artifact.tar.zst" | sha256sum --check
+      - run: |
+          mkdir "$RUNNER_TEMP/artifact"
+          tar -I zstd -xf "$RUNNER_TEMP/download/artifact.tar.zst" -C "$RUNNER_TEMP/artifact"
+      - uses: albertvolkman/acquia-scheduled-deploy-action/push@42edfa3568fa324f8a1f4e1f4a7103fac2207e91
+        with:
+          tree: ${{ runner.temp }}/artifact
+          kind: ${{ needs.resolve.outputs.kind }}
+          target: ${{ needs.resolve.outputs.target }}
+          git-url: ${{ vars.ACQUIA_GIT_URL }}
+          known-hosts: ${{ vars.ACQUIA_KNOWN_HOSTS }}
+          ssh-key: ${{ secrets.ACQUIA_DEPLOY_SSH_KEY }}
