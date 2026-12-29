@@ -52,7 +52,7 @@ jobs:
           operation: promote
           source: ${{ vars.ACQUIA_DEV_ENV_ID }}
           target: ${{ vars.ACQUIA_TEST_ENV_ID }}
-          ref: gha-build-develop
+          ref: ${{ vars.ARTIFACT_PREFIX || 'gha-build-' }}develop
           dry-run: ${{ vars.ACQUIA_PROMOTE_LIVE != 'true' }}
           api-key: ${{ secrets.ACQUIA_API2_KEY }}
           api-secret: ${{ secrets.ACQUIA_API2_SECRET }}
