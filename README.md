@@ -78,15 +78,21 @@ Run `scripts/test` locally with Bash, Git and jq. It uses a mock CLI, a stub Git
 
 ## Reusable pipeline workflows
 
-Site repositories can call the pinned reusable workflows at
-`.github/workflows/deploy.yml` and `.github/workflows/behat.yml` to keep build,
-artifact verification, gated Acquia push and Behat job wiring here. Each site
-still provides `.github/acquia-artifact.sh`, `scripts/ci-build-themes`,
-`scripts/ci-behat-bootstrap`, and `scripts/ci-behat`. The caller should make
-Behat and its site contract check required dependencies of deploy. The deploy
-workflow builds once, uploads a content-addressed artifact, verifies it in a
-fresh job, then gates the SSH push on the verified checksum and successful job
-results.
+Call `.github/workflows/deploy.yml` to build one archive, verify it in a
+fresh job, and push that same verified archive to Acquia. Sites can set
+`behat-profiles` to a JSON array such as `["default","joe"]` to require all
+profile and feature shards before the push. Set `test-only: true` for manual
+validation without resolving or pushing a deployment ref.
+
+Synthetic shards use Ubuntu 22.04, Apache with PHP-FPM (256 MB), and an
+isolated MySQL 8 database. The workflow downloads the original artifact by ID,
+checks its SHA-256, and unpacks a test copy at `/var/www/behat`. It serves
+`docroot` on port 8080. The site hook `scripts/ci-behat-bootstrap <profile>`
+prepares that profile using the disposable `behat_<profile>` database at
+`127.0.0.1:3307` (user and password `behat`). The shard runner passes Behat
+arguments to `scripts/ci-behat` and uploads the first attempt's JUnit.
+Version 2 changes the standalone synthetic Behat workflow to require a
+same-run artifact ID, its verified digest and profiles.
 
 Use `.github/workflows/promote.yml` for a scheduled promotion caller. It runs
 in the caller's `acquia-promote` environment so the caller supplies its own
@@ -97,4 +103,4 @@ for a manual run.
 Sites that test against a prepared database can call
 [`behat-sharded.yml`](behat-shards/README.md) for parallel feature shards,
 a daily database snapshot, scoped retries and JUnit timing feedback.
-The existing `behat.yml` caller continues to run a single synthetic-site job.
+That separate workflow retains its pinned Lando snapshot runtime.

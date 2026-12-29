@@ -1,8 +1,14 @@
 name: Behat shard tools
 description: Plan feature shards, run a shard or aggregate its JUnit timings.
 inputs:
+  php-version:
+    description: PHP major and minor version for Apache
+    default: '8.3'
+  working-directory:
+    description: Directory containing the site and its features
+    default: .
   operation:
-    description: plan, run or timings
+    description: plan, start-apache, run or timings
     required: true
   shard-count:
     description: Maximum number of parallel shards
@@ -23,7 +29,14 @@ outputs:
 runs:
   using: composite
   steps:
+    - if: inputs.operation == 'start-apache'
+      shell: bash
+      env:
+        PHP_VERSION: ${{ inputs.php-version }}
+      run: bash "$GITHUB_ACTION_PATH/start-apache.sh"
     - id: tools
+      if: inputs.operation != 'start-apache'
+      working-directory: ${{ inputs.working-directory }}
       shell: bash
       env:
         OPERATION: ${{ inputs.operation }}

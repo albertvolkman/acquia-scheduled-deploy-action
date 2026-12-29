@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016 # Match literal GitHub expressions.
 set -euo pipefail
 
 workflows=.github/workflows
@@ -35,9 +36,16 @@ fi
 grep -Fq 'force-dry-run: true' "$fixture"
 grep -Fq 'uses: ./.github/workflows/promote.yml' "$fixture"
 grep -Fq 'docker://rhysd/actionlint:1.7.9' "$fixture"
-grep -Fq 'scripts/ci-build-themes' "$behat"
+grep -Fq 'needs: [resolve, build, verify, behat]' "$deploy"
+grep -Fq "!inputs.test-only && (inputs.behat-profiles == '' && needs.behat.result == 'skipped' || inputs.behat-profiles != '' && needs.behat.result == 'success')" "$deploy"
+grep -Fq 'sha256: ${{ needs.verify.outputs.verified-sha256 }}' "$deploy"
+grep -Fq 'artifact-ids: ${{ inputs.artifact-id }}' "$behat"
+grep -Fq 'sha256sum --check' "$behat"
 grep -Fq 'scripts/ci-behat-bootstrap' "$behat"
-grep -Fq 'scripts/ci-behat' "$behat"
+if grep -Eq 'lando|composer install|ci-build-themes|ACQUIA_.*(SECRET|KEY)' "$behat"; then
+  echo 'Unexpected dependency in artifact-backed Behat' >&2
+  exit 1
+fi
 grep -Fq 'force-dry-run:' "$promote"
 grep -Fq "vars.ACQUIA_PROMOTE_LIVE != 'true'" "$promote"
 echo "Reusable workflow contract passed at $pins"

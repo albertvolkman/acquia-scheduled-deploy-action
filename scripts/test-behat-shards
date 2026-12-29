@@ -139,12 +139,13 @@ fi''',
     def test_runner(self):
         feature = self.feature("one file; literal", "")
         calls = self.dir / "calls"
-        lando = self.dir / "lando"
-        lando.write_text("#!/usr/bin/env python3\nimport json, os, sys\n"
+        (self.dir / "scripts").mkdir()
+        behat = self.dir / "scripts/ci-behat"
+        behat.write_text("#!/usr/bin/env python3\nimport json, os, sys\n"
                          "from pathlib import Path\np=Path('calls')\n"
                          "with p.open('a') as f: print(json.dumps(sys.argv[1:]), file=f)\n"
                          "sys.exit(9 if len(p.read_text().splitlines()) <= int(os.environ['FAILS']) else 0)\n")
-        lando.chmod(0o755)
+        behat.chmod(0o755)
         for files in ([], [feature, feature], ["features/absent.feature"]):
             result = self.tool("run", SHARD_FILES=json.dumps(files), BEHAT_PROFILE="site", FAILS="0")
             self.assertNotEqual(result.returncode, 0)
@@ -162,6 +163,33 @@ fi''',
                 self.assertIn("--profile=site", args)
                 self.assertEqual("--rerun" in args, index > 0)
                 self.assertEqual("--format=junit" in args, index == 0)
+
+    def test_native_profile_and_archive_guards(self):
+        data = subprocess.check_output(["ruby", "-ryaml", "-rjson", "-e",
+                                       "puts YAML.load_file(ARGV[0]).to_json",
+                                       str(WORKFLOW.with_name("behat.yml"))])
+        jobs = json.loads(data)["jobs"]
+        profiles = jobs["plan"]["steps"][0]["run"]
+        for value, valid in [('["default","joe"]', True), ('[]', False), ('["joe","joe"]', False),
+                             ('"joe"', False), ('["-opt"]', False)]:
+            result = self.run_command(["bash", "-e", "-c", profiles], PROFILES=value)
+            self.assertEqual(result.returncode == 0, valid)
+        steps = jobs["test"]["steps"]
+        guard = steps[0]["run"]
+        for identifier, digest, valid in [("1", "a" * 64, True), ("", "a" * 64, False),
+                                          ("1", "bad", False)]:
+            result = self.run_command(["bash", "-e", "-c", guard], ARTIFACT_ID=identifier, SHA256=digest)
+            self.assertEqual(result.returncode == 0, valid)
+        download = self.dir / "download"
+        download.mkdir()
+        (download / "artifact.tar.zst").write_bytes(b"wrong archive")
+        unpack = next(step["run"] for step in steps if step.get("name") == "Unpack verified archive")
+        sudo = self.dir / "sudo"
+        sudo.write_text("#!/bin/sh\ntouch unpacked\nexit 1\n")
+        sudo.chmod(0o755)
+        result = self.run_command(["bash", "-e", "-c", unpack], RUNNER_TEMP=str(self.dir), SHA256="0" * 64)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((download / "unpacked").exists())
 
     def test_trusted_events(self):
         guard = self.jobs["plan"]["steps"][0]["run"]

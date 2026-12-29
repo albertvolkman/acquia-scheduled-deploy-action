@@ -2,6 +2,8 @@ name: Reusable Acquia deploy
 on:
   workflow_call:
     inputs:
+      behat-profiles: { type: string, default: '' }
+      test-only: { type: boolean, default: false }
       release-branches: { type: string, default: 'develop master' }
       release-tag-regex: { type: string, default: '^v[0-9]' }
       artifact-prefix: { type: string, default: 'gha-build-' }
@@ -14,7 +16,7 @@ permissions:
   contents: read
 jobs:
   resolve:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !inputs.test-only
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     outputs:
@@ -31,7 +33,7 @@ jobs:
           artifact-prefix: ${{ inputs.artifact-prefix }}
   build:
     needs: resolve
-    if: always() && !cancelled() && (github.event_name == 'pull_request' || (needs.resolve.result == 'success' && needs.resolve.outputs.deploy == 'true'))
+    if: always() && !cancelled() && (inputs.test-only || github.event_name == 'pull_request' || (needs.resolve.result == 'success' && needs.resolve.outputs.deploy == 'true'))
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     outputs:
@@ -72,7 +74,7 @@ jobs:
           if-no-files-found: error
   verify:
     needs: [resolve, build]
-    if: always() && !cancelled() && needs.build.result == 'success' && (github.event_name == 'pull_request' || (needs.resolve.result == 'success' && needs.resolve.outputs.deploy == 'true'))
+    if: always() && !cancelled() && needs.build.result == 'success' && (inputs.test-only || github.event_name == 'pull_request' || (needs.resolve.result == 'success' && needs.resolve.outputs.deploy == 'true'))
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     outputs:
@@ -102,9 +104,18 @@ jobs:
       - uses: albertvolkman/acquia-scheduled-deploy-action/verify@v1.0.0
         with:
           tree: ${{ runner.temp }}/artifact
+  behat:
+    needs: [build, verify]
+    if: always() && !cancelled() && inputs.behat-profiles != '' && needs.build.result == 'success' && needs.verify.result == 'success'
+    uses: ./.github/workflows/behat.yml
+    with:
+      profiles: ${{ inputs.behat-profiles }}
+      artifact-id: ${{ needs.build.outputs.artifact-id }}
+      sha256: ${{ needs.verify.outputs.verified-sha256 }}
+      php-version: ${{ inputs.php-version }}
   push:
-    needs: [resolve, build, verify]
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.resolve.result == 'success' && needs.resolve.outputs.deploy == 'true' && needs.build.result == 'success' && needs.verify.result == 'success'
+    needs: [resolve, build, verify, behat]
+    if: always() && !cancelled() && !inputs.test-only && (inputs.behat-profiles == '' && needs.behat.result == 'skipped' || inputs.behat-profiles != '' && needs.behat.result == 'success') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.resolve.result == 'success' && needs.resolve.outputs.deploy == 'true' && needs.build.result == 'success' && needs.verify.result == 'success'
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     environment: ${{ needs.resolve.outputs.environment }}

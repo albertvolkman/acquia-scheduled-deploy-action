@@ -109,7 +109,7 @@ def run(files, profile):
         raise ValueError("shard contains an unknown feature path")
     if len(files) != len(set(files)):
         raise ValueError("duplicate feature in shard")
-    common = ["lando", "behat", "--strict", "--verbose", "--config=.behat.artifact.yml",
+    common = ["scripts/ci-behat", "--strict", "--verbose", "--config=.behat.artifact.yml",
               f"--profile={profile}", "--format=pretty"]
     first = ["--out=std", "--format=junit", "--out=artifacts/junit"]
     for attempt in range(3):

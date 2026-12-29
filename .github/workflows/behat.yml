@@ -1,49 +1,90 @@
-name: Reusable Behat tests
-
+name: Test the verified Acquia artifact
 on:
   workflow_call:
-
+    inputs:
+      artifact-id: { type: string, required: true }
+      sha256: { type: string, required: true }
+      profiles: { type: string, required: true }
+      php-version: { type: string, default: '8.3' }
 permissions:
   contents: read
-
 jobs:
-  behat:
+  plan:
     runs-on: ubuntu-22.04
-    timeout-minutes: 45
+    outputs:
+      matrix: ${{ steps.shards.outputs.matrix }}
     steps:
-      - name: Checkout caller
-        uses: actions/checkout@v7
+      - env:
+          PROFILES: ${{ inputs.profiles }}
+        run: |
+          jq -e 'type == "array" and length > 0 and length == (unique | length) and all(.[]; type == "string" and test("^[a-z][a-z0-9_]{0,40}$"))' <<< "$PROFILES"
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Install Lando
-        working-directory: ${{ runner.temp }}
-        run: |
-          mkdir lando-bin
-          cd lando-bin
-          curl -fsSL --retry 3 -o lando https://github.com/lando/core/releases/download/v3.26.9/lando-linux-x64-v3.26.9
-          echo '7a868b71efffb1f8ecc5cc3377bcbeea9926618a082c5138ba19803b9bba5011  lando' | sha256sum --check
-          chmod +x lando
-          echo "$PWD" >> "$GITHUB_PATH"
-      - name: Configure and start Lando
-        run: |
-          cp .github/ci/lando.yml .lando.yml
-          lando start
-      - name: Install Composer dependencies
-        env:
-          COMPOSER_AUTH: '{"github-oauth":{"github.com":"${{ github.token }}"}}'
-        run: lando composer install --no-interaction
-      - name: Set up Node
-        uses: actions/setup-node@v6
+      - id: shards
+        uses: albertvolkman/acquia-scheduled-deploy-action/behat-shards@v2.0.0
         with:
-          node-version: '20.18.0'
-      - name: Build themes
-        run: scripts/ci-build-themes
-      - name: Install synthetic sites
-        run: scripts/ci-behat-bootstrap
-      - name: Run Behat
-        run: scripts/ci-behat
-      - name: Lando logs on failure
-        if: failure()
+          operation: plan
+
+  test:
+    name: Behat ${{ matrix.profile }} / shard ${{ matrix.shard.number }}
+    needs: plan
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: ${{ fromJSON(inputs.profiles) }}
+        shard: ${{ fromJSON(needs.plan.outputs.matrix).include }}
+    services:
+      database:
+        image: mysql:8.0
+        env:
+          MYSQL_RANDOM_ROOT_PASSWORD: 'yes'
+          MYSQL_DATABASE: behat_${{ matrix.profile }}
+          MYSQL_USER: behat
+          MYSQL_PASSWORD: behat
+        ports:
+          - '127.0.0.1:3307:3306'
+        options: --health-cmd="mysqladmin ping -h 127.0.0.1" --health-interval=5s --health-timeout=5s --health-retries=30
+    steps:
+      - env:
+          ARTIFACT_ID: ${{ inputs.artifact-id }}
+          SHA256: ${{ inputs.sha256 }}
+        run: '[[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$SHA256" =~ ^[[:xdigit:]]{64}$ ]]'
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ inputs.artifact-id }}
+          path: ${{ runner.temp }}/download
+          merge-multiple: true
+      - name: Unpack verified archive
+        env:
+          SHA256: ${{ inputs.sha256 }}
         run: |
-          set +e
-          lando logs 2>&1 | tail -c 16000 | sed -E 's/[[:alnum:]_+\/=.-]{32,}/[REDACTED]/g'
+          cd "$RUNNER_TEMP/download"
+          echo "$SHA256  artifact.tar.zst" | sha256sum --check
+          sudo install -d -o "$USER" /var/www/behat
+          tar -I zstd -xf artifact.tar.zst -C /var/www/behat
+      - name: Configure Apache and PHP
+        uses: albertvolkman/acquia-scheduled-deploy-action/behat-shards@v2.0.0
+        with:
+          operation: start-apache
+          php-version: ${{ inputs.php-version }}
+      - name: Install synthetic site
+        working-directory: /var/www/behat
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: scripts/ci-behat-bootstrap "$PROFILE"
+      - uses: albertvolkman/acquia-scheduled-deploy-action/behat-shards@v2.0.0
+        with:
+          operation: run
+          working-directory: /var/www/behat
+          profile: ${{ matrix.profile }}
+          files: ${{ toJSON(matrix.shard.files) }}
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: behat-junit-${{ matrix.profile }}-${{ matrix.shard.number }}-${{ github.run_attempt }}
+          path: /var/www/behat/artifacts/junit
+          retention-days: 1
+          if-no-files-found: ignore
