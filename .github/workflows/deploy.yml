@@ -26,7 +26,7 @@ jobs:
       environment: ${{ steps.resolve.outputs.environment }}
     steps:
       - id: resolve
-        uses: albertvolkman/acquia-scheduled-deploy-action/resolve@v1.0.0
+        uses: albertvolkman/acquia-scheduled-deploy-action/resolve@v2.0.1
         with:
           release-branches: ${{ inputs.release-branches }}
           release-tag-regex: ${{ inputs.release-tag-regex }}
@@ -53,12 +53,12 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ inputs.node-version }}
-      - uses: albertvolkman/acquia-scheduled-deploy-action/build@v1.0.0
+      - uses: albertvolkman/acquia-scheduled-deploy-action/build@v2.0.1
         env:
           COMPOSER_AUTH: '{"github-oauth":{"github.com":"${{ github.token }}"}}'
         with:
           composer-flags: ${{ inputs.composer-flags }}
-      - uses: albertvolkman/acquia-scheduled-deploy-action/verify@v1.0.0
+      - uses: albertvolkman/acquia-scheduled-deploy-action/verify@v2.0.1
       - id: archive
         shell: bash
         run: |
@@ -101,7 +101,7 @@ jobs:
       - run: |
           mkdir "$RUNNER_TEMP/artifact"
           tar -I zstd -xf "$RUNNER_TEMP/download/artifact.tar.zst" -C "$RUNNER_TEMP/artifact"
-      - uses: albertvolkman/acquia-scheduled-deploy-action/verify@v1.0.0
+      - uses: albertvolkman/acquia-scheduled-deploy-action/verify@v2.0.1
         with:
           tree: ${{ runner.temp }}/artifact
   behat:
@@ -137,7 +137,7 @@ jobs:
       - run: |
           mkdir "$RUNNER_TEMP/artifact"
           tar -I zstd -xf "$RUNNER_TEMP/download/artifact.tar.zst" -C "$RUNNER_TEMP/artifact"
-      - uses: albertvolkman/acquia-scheduled-deploy-action/push@v1.0.0
+      - uses: albertvolkman/acquia-scheduled-deploy-action/push@v2.0.1
         with:
           tree: ${{ runner.temp }}/artifact
           kind: ${{ needs.resolve.outputs.kind }}

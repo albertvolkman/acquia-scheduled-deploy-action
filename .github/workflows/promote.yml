@@ -26,7 +26,7 @@ jobs:
     steps:
       - name: Preview promotion
         if: inputs.force-dry-run || vars.ACQUIA_PROMOTE_LIVE != 'true' || (github.ref != 'refs/heads/develop' && github.ref != 'refs/heads/main')
-        uses: albertvolkman/acquia-scheduled-deploy-action@v1.0.0
+        uses: albertvolkman/acquia-scheduled-deploy-action@v2.0.1
         with:
           operation: promote
           source: ${{ inputs.source || vars.ACQUIA_DEV_ENV_ID }}
@@ -35,7 +35,7 @@ jobs:
           dry-run: 'true'
       - name: Promote live
         if: inputs.force-dry-run == false && vars.ACQUIA_PROMOTE_LIVE == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main')
-        uses: albertvolkman/acquia-scheduled-deploy-action@v1.0.0
+        uses: albertvolkman/acquia-scheduled-deploy-action@v2.0.1
         with:
           operation: promote
           source: ${{ vars.ACQUIA_DEV_ENV_ID }}

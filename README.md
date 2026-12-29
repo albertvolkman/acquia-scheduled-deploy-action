@@ -2,7 +2,7 @@
 
 ## Build and publish
 
-A site pins each step as `OWNER/acquia-scheduled-deploy-action/NAME@v1.0.0`.
+A site pins each step as `OWNER/acquia-scheduled-deploy-action/NAME@v2.0.1`. Release tags cannot move or be deleted, and each release commit pins its own actions to that same tag.
 The [migration plan](plan.md) contains the five site patches, manifests, theme
 scripts, local checks and proof. Jobs run on Linux with Bash and Git.
 
@@ -47,7 +47,7 @@ jobs:
     runs-on: ubuntu-24.04
     environment: acquia-promote
     steps:
-      - uses: albertvolkman/acquia-scheduled-deploy-action@v1.0.0
+      - uses: albertvolkman/acquia-scheduled-deploy-action@v2.0.1
         with:
           operation: promote
           source: ${{ vars.ACQUIA_DEV_ENV_ID }}
