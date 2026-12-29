@@ -93,3 +93,8 @@ in the caller's `acquia-promote` environment so the caller supplies its own
 environment variables and secrets. Promotion stays in preview mode unless the
 environment variable `ACQUIA_PROMOTE_LIVE` is `true`; a caller can force preview
 for a manual run.
+
+Sites that test against a prepared database can call
+[`behat-sharded.yml`](behat-shards/README.md) for parallel feature shards,
+a daily database snapshot, scoped retries and JUnit timing feedback.
+The existing `behat.yml` caller continues to run a single synthetic-site job.

@@ -23,6 +23,8 @@ jobs:
         run: scripts/test
       - name: Test reusable workflow contract
         run: scripts/test-workflows
+      - name: Test Behat sharding
+        run: scripts/test-behat-shards
       - name: Lint workflows
         uses: docker://rhysd/actionlint:1.7.9
 

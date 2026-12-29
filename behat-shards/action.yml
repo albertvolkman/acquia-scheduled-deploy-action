@@ -1,0 +1,33 @@
+name: Behat shard tools
+description: Plan feature shards, run a shard or aggregate its JUnit timings.
+inputs:
+  operation:
+    description: plan, run or timings
+    required: true
+  shard-count:
+    description: Maximum number of parallel shards
+    default: '4'
+  files:
+    description: JSON list of feature paths for one shard
+    default: '[]'
+  profile:
+    description: Behat profile in the caller's .behat.artifact.yml
+    default: default
+outputs:
+  matrix:
+    description: Matrix of non-empty feature lists from plan
+    value: ${{ steps.tools.outputs.matrix }}
+  features:
+    description: Number of measured features from timings
+    value: ${{ steps.tools.outputs.features }}
+runs:
+  using: composite
+  steps:
+    - id: tools
+      shell: bash
+      env:
+        OPERATION: ${{ inputs.operation }}
+        SHARD_COUNT: ${{ inputs.shard-count }}
+        SHARD_FILES: ${{ inputs.files }}
+        BEHAT_PROFILE: ${{ inputs.profile }}
+      run: python3 "$GITHUB_ACTION_PATH/shards.py" "$OPERATION"

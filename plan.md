@@ -924,3 +924,11 @@ for site in ps2sites acph icph; do
   (cd "$theme" && npm install && npm run prod)
 done
 ```
+
+## Sharded Behat with a cached database
+
+Add a separate workflow_call entry point for trusted pushes and scheduled/manual database maintenance. Keep the existing synthetic-site workflow and its read-only permission contract. Reuse the caller's Lando setup action and its Drupal database scripts; provide a small site hook for building the base and one for compiling test themes. Share fixture selection, per-shard restoration and retries, JUnit timing feedback and default-branch cache pruning. Keep the existing daily database and timing cache keys so AMA can migrate without discarding a usable base.
+
+Verify balanced coverage of AMA's feature files, scenario fallback, paths with spaces, non-empty shards, partial timing reports, retry bounds, warm/cold database routing and the scheduled/manual maintenance paths. Exercise the workflow with synthetic fixtures; publication and a real AMA caller run are separate from this shared-repository change.
+
+Local verification used the 90 feature files at AMA develop 4a7858ec and four JUnit artifacts from AMA run 52390773687. Both plans assigned every file once across four non-empty shards. The timing reader reproduced every duration reported by AMA's existing aggregator (82 features). The workflow's shard and timing conditions passed 80 success, skip, failure and cancellation combinations using GitHub's expression evaluator. Synthetic tests cover missing and corrupt reports, retry scope and persistent failures, absent snapshots, matched daily keys, maintenance triggers and scoped pruning. No production-derived fixture or Acquia credential was used for these checks.

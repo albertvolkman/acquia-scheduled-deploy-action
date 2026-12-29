@@ -1,0 +1,258 @@
+name: Behat with a shared database snapshot
+
+on:
+  workflow_call:
+    inputs:
+      shard-count:
+        description: Maximum number of parallel feature shards
+        type: number
+        default: 4
+      profile:
+        description: Behat profile in .behat.artifact.yml
+        type: string
+        required: true
+    secrets:
+      ACQUIA_API_ENV_UUID: { required: true }
+      ACQUIA_API2_KEY: { required: true }
+      ACQUIA_API2_SECRET: { required: true }
+      ACQUIA_REPO: { required: true }
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != format('refs/heads/{0}', github.event.repository.default_branch) }}
+
+env:
+  DB_EXPORT_GZ: ${{ github.workspace }}/artifacts/prod_db.sql.gz
+  DB_EXPORT: ${{ github.workspace }}/artifacts/prod_db.sql
+
+jobs:
+  plan:
+    runs-on: ubuntu-22.04
+    outputs:
+      matrix: ${{ steps.shards.outputs.matrix }}
+      today: ${{ steps.dates.outputs.today }}
+      cache-key: ${{ steps.route.outputs.cache-key }}
+      build: ${{ steps.route.outputs.build }}
+      source: ${{ steps.route.outputs.source }}
+    steps:
+      - name: Require a trusted push or maintenance run
+        run: |
+          case "$GITHUB_EVENT_NAME" in
+            push|schedule|workflow_dispatch) ;;
+            *) echo "Unsupported snapshot workflow event: $GITHUB_EVENT_NAME" >&2; exit 1 ;;
+          esac
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: artifacts/behat-timings.tsv
+          key: behat-timings-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: behat-timings-
+      - id: shards
+        uses: albertvolkman/acquia-scheduled-deploy-action/behat-shards@v1.1.0
+        with:
+          operation: plan
+          shard-count: ${{ inputs.shard-count }}
+      - id: dates
+        run: |
+          echo "today=built-db-v2-$(date -u +%F)" >> "$GITHUB_OUTPUT"
+          echo "yesterday=built-db-v2-$(date -u -d yesterday +%F)" >> "$GITHUB_OUTPUT"
+      - id: base
+        uses: actions/cache/restore@v6
+        with:
+          lookup-only: true
+          key: ${{ steps.dates.outputs.today }}
+          restore-keys: ${{ steps.dates.outputs.yesterday }}
+          path: |
+            artifacts/built_db_data.tar.gz
+            artifacts/built_files.tar.gz
+            artifacts/built_db_inputs.txt
+      - id: route
+        env:
+          MATCH: ${{ steps.base.outputs.cache-matched-key }}
+          TODAY: ${{ steps.dates.outputs.today }}
+          YESTERDAY: ${{ steps.dates.outputs.yesterday }}
+        run: |
+          build=false
+          source=none
+          cache_key=
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            if [[ "$MATCH" == "$TODAY" || "$MATCH" == "$YESTERDAY" ]]; then
+              source=cache
+              cache_key=$MATCH
+            else
+              build=true
+              source=artifact
+            fi
+          elif [[ "$MATCH" != "$TODAY" ]]; then
+            build=true
+          fi
+          printf 'build=%s\nsource=%s\ncache-key=%s\n' "$build" "$source" "$cache_key" >> "$GITHUB_OUTPUT"
+
+  build-db:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/lando-setup
+        with:
+          acquia-api-env-uuid: ${{ secrets.ACQUIA_API_ENV_UUID }}
+          acquia-api2-key: ${{ secrets.ACQUIA_API2_KEY }}
+          acquia-api2-secret: ${{ secrets.ACQUIA_API2_SECRET }}
+          acquia-repo: ${{ secrets.ACQUIA_REPO }}
+          github-token: ${{ github.token }}
+          save-image-cache: 'true'
+      - name: Build base database and import test content
+        timeout-minutes: 50
+        run: scripts/ci-db-build
+      - name: Export database, files and migration fingerprint
+        run: |
+          scripts/ci-db-export
+          for file in built_db_data.tar.gz built_files.tar.gz built_db_inputs.txt; do
+            test -s "artifacts/$file" || { echo "Missing snapshot file: $file"; exit 1; }
+          done
+      - id: upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: built-db-${{ github.run_attempt }}
+          path: |
+            artifacts/built_db_data.tar.gz
+            artifacts/built_files.tar.gz
+            artifacts/built_db_inputs.txt
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/cache/save@v6
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        continue-on-error: true
+        with:
+          key: ${{ needs.plan.outputs.today }}
+          path: |
+            artifacts/built_db_data.tar.gz
+            artifacts/built_files.tar.gz
+            artifacts/built_db_inputs.txt
+      - name: Lando logs on failure
+        if: failure()
+        run: lando logs 2>&1 | tail -c 16000 | sed -E 's/[[:alnum:]_+\/=.-]{32,}/[REDACTED]/g'
+
+  test:
+    name: Behat shard ${{ matrix.number }}
+    needs: [plan, build-db]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      ((needs.plan.outputs.source == 'cache' && needs.build-db.result == 'skipped') ||
+       (needs.plan.outputs.source == 'artifact' && needs.build-db.result == 'success'))
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/lando-setup
+        with:
+          acquia-api-env-uuid: ${{ secrets.ACQUIA_API_ENV_UUID }}
+          acquia-api2-key: ${{ secrets.ACQUIA_API2_KEY }}
+          acquia-api2-secret: ${{ secrets.ACQUIA_API2_SECRET }}
+          acquia-repo: ${{ secrets.ACQUIA_REPO }}
+          github-token: ${{ github.token }}
+          save-image-cache: ${{ needs.plan.outputs.source == 'cache' && strategy.job-index == 0 }}
+      - uses: actions/cache/restore@v6
+        if: needs.plan.outputs.source == 'cache'
+        with:
+          key: ${{ needs.plan.outputs.cache-key }}
+          fail-on-cache-miss: true
+          path: |
+            artifacts/built_db_data.tar.gz
+            artifacts/built_files.tar.gz
+            artifacts/built_db_inputs.txt
+      - name: Require this build's artifact ID
+        if: needs.plan.outputs.source == 'artifact'
+        env:
+          ARTIFACT_ID: ${{ needs.build-db.outputs.artifact-id }}
+        run: test -n "$ARTIFACT_ID"
+      - uses: actions/download-artifact@v8
+        if: needs.plan.outputs.source == 'artifact'
+        with:
+          artifact-ids: ${{ needs.build-db.outputs.artifact-id }}
+          merge-multiple: true
+          path: artifacts
+      - run: scripts/ci-db-restore
+      - if: needs.plan.outputs.source == 'cache'
+        run: scripts/ci-db-delta
+      - run: scripts/ci-behat-build-themes
+      - uses: albertvolkman/acquia-scheduled-deploy-action/behat-shards@v1.1.0
+        with:
+          operation: run
+          profile: ${{ inputs.profile }}
+          files: ${{ toJSON(matrix.files) }}
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: behat-junit-${{ github.run_attempt }}-${{ strategy.job-index }}
+          path: artifacts/junit
+          retention-days: 1
+          if-no-files-found: ignore
+      - name: Lando logs on failure
+        if: failure()
+        run: lando logs 2>&1 | tail -c 16000 | sed -E 's/[[:alnum:]_+\/=.-]{32,}/[REDACTED]/g'
+
+  timings:
+    needs: test
+    if: "!cancelled() && (needs.test.result == 'success' || needs.test.result == 'failure')"
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          pattern: behat-junit-*
+          path: artifacts/junit-all
+      - id: aggregate
+        uses: albertvolkman/acquia-scheduled-deploy-action/behat-shards@v1.1.0
+        with:
+          operation: timings
+      - uses: actions/cache/save@v6
+        if: steps.aggregate.outputs.features != '0'
+        with:
+          key: behat-timings-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/behat-timings.tsv
+
+  prune-db-cache:
+    needs: build-db
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-22.04
+    continue-on-error: true
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Delete expired base databases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          cutoff=$(date -u -d yesterday +%F)
+          gh api --method GET --paginate "repos/$GITHUB_REPOSITORY/actions/caches" \
+            -f key=built-db- -f ref="refs/heads/$DEFAULT_BRANCH" -f per_page=100 \
+            --jq '.actions_caches[] | [.id, .key] | @tsv' |
+          while read -r id key; do
+            if [[ "$key" =~ ^built-db-v[0-9]+-([0-9]{4}-[0-9]{2}-[0-9]{2})$ && "${BASH_REMATCH[1]}" < "$cutoff" ]]; then
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id"
+            fi
+          done
